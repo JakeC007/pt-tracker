@@ -32,7 +32,25 @@ What I would not do is put PT Tracker on the open internet. There is no login. I
 
 ## Install
 
-Right now the only tested way is by hand, in a Debian 12 container.
+### One-line installer (Proxmox)
+
+Paste this in the shell of your Proxmox VE host:
+
+    bash -c "$(curl -fsSL https://raw.githubusercontent.com/JakeC007/pt-tracker/main/ct/pt-tracker.sh)"
+
+It creates a new unprivileged Debian 12 container with 1 CPU core, 512 MB of RAM and a 2 GB disk. The script uses the [community-scripts](https://github.com/community-scripts) engine, which it fetches from `community-scripts/core`, to build the container. Inside it, `install/pt-tracker-install.sh` does the rest. It installs `python3-flask` and `gunicorn` with apt, downloads the latest GitHub release of this repo into `/opt/pt-tracker`, installs `deploy/pt-tracker.service` and starts it. Then it waits up to 30 seconds for the app to answer on port 8000. If it doesn't, it prints the last lines of the service log and stops. When it finishes, it prints the address, `http://<container address>:8000`.
+
+Two things to know first.
+
+The engine will show an "UNOFFICIAL SOURCE" prompt. That is expected. This is not community-scripts' own repository, so the engine warns you that the scripts come from somewhere else. Take it seriously. The script runs as root on your Proxmox host, so read `ct/pt-tracker.sh` and `install/pt-tracker-install.sh` before you paste the command. They are short.
+
+The installer downloads the latest published GitHub release, not the tip of `main`. If the repo has no release yet, it has nothing to install.
+
+To update, run `update` inside the container. It saves a copy of your data to `/root/pt-tracker-backups/` first, stops the service, swaps in the latest release, refreshes the service file and starts it again. The database is in `/var/lib/pt-tracker`, outside the code folder, so the update does not touch it.
+
+### By hand
+
+You can also do it yourself in a Debian 12 container.
 
 1. Make a Debian LXC container and install the packages: `apt install python3-flask gunicorn`
 2. Copy this repo into `/opt/pt-tracker/`, so the app ends up in `/opt/pt-tracker/app`. A fresh clone or a release download is cleanest. If you copy a working folder instead, leave out `app/data/` and `__pycache__/`, and never copy a local `pt.db` over. Move data with Download backup and Restore instead.
@@ -43,8 +61,6 @@ Right now the only tested way is by hand, in a Debian 12 container.
        systemctl enable --now pt-tracker
 
 The app listens on port 8000 on every address the container has, so anything that can reach the container can reach the app. The database is at `/var/lib/pt-tracker/pt.db`, which the unit sets with `PT_DB`. The service runs as a throwaway user (`DynamicUser=yes`), and the code in `/opt/pt-tracker` is read-only to it.
-
-The repo also has a one-line Proxmox installer, `ct/pt-tracker.sh` plus `install/pt-tracker-install.sh`, written in the style of the community-scripts helper scripts. It has not been run on a real Proxmox host yet, so it is not documented here.
 
 ## Backup and restore
 
@@ -59,7 +75,7 @@ On the Proxmox host, `tools/proxmox/` has two scripts. Both need `PT_CTID`, the 
 
 Inside the container there are also `app/backup.py --db <pt.db> --out <dir>` (writes `pt.db` and `history.csv`, safe while the app runs) and `app/restore.py --from pt.db` (shows what is inside, add `--yes` to restore).
 
-To update, copy the new code over `/opt/pt-tracker/` the same way and run `systemctl restart pt-tracker`. Your data is not in that folder. The version number is at the bottom of the Exercises page.
+If you installed by hand, update by copying the new code over `/opt/pt-tracker/` the same way and running `systemctl restart pt-tracker`. Your data is not in that folder. The version number is at the bottom of the Exercises page.
 
 ## Settings
 
@@ -93,6 +109,8 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/test_seed.py
     python tests/test_installer.py
 
+`tests/test_installer.py` checks the installer scripts' file names, paths and step order. It does not build a container.
+
 `tools/make_icons.py` regenerates the home-screen icons.
 
 ## Built with Claude Code
@@ -103,4 +121,4 @@ Most of the code was written by Claude Code, Anthropic's coding assistant, and I
 
 PT Tracker is free software under the [GNU General Public License v3.0](LICENSE). The two bundled fonts have their own licence files (SIL Open Font License) next to them in `app/static/fonts/`, and the installer scripts follow community-scripts' MIT-licensed templates, with their credit line kept in the file headers.
 
-PT Tracker is not affiliated with or endorsed by Proxmox or Tailscale.
+PT Tracker is not affiliated with or endorsed by Proxmox, Tailscale or community-scripts.
