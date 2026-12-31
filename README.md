@@ -44,11 +44,13 @@ Two things to know first.
 
 The engine will show an "UNOFFICIAL SOURCE" prompt. That is expected. This is not community-scripts' own repository, so the engine warns you that the scripts come from somewhere else. Take it seriously. The script runs as root on your Proxmox host, so read `ct/pt-tracker.sh` and `install/pt-tracker-install.sh` before you paste the command. They are short.
 
+You will also see a few lines like `curl: (22) The requested URL returned error: 404` near the top. The engine looks for an ASCII banner for the app in its own repository and does not find one for PT Tracker, so it draws a plain "Community Scripts" banner instead. They are harmless, and the install carries on.
+
 The installer downloads the latest published GitHub release, not the tip of `main`. If the repo has no release yet, it has nothing to install.
 
 To update, run `update` inside the container. It saves a copy of your data to `/root/pt-tracker-backups/` first, stops the service, swaps in the latest release, refreshes the service file and starts it again. The database is in `/var/lib/pt-tracker`, outside the code folder, so the update does not touch it.
 
-Tested once so far, on Proxmox VE 8.4 with the Debian 12 template. The installer created the container, installed the app from the v0.1.0 release, and the app answered on port 8000 with the starter exercises. A new exercise and a logged workout survived a restart, and `backup.py` and `restore.py` run as root left the data readable and writable by the app. The `update` command has not been tested yet.
+Tested once so far, on Proxmox VE 8.4 with the Debian 12 template. The installer created the container, installed the app from the v0.1.0 release, and the app answered on port 8000 with the starter exercises. A new exercise and a logged workout survived a restart, and `backup.py` and `restore.py` run as root left the data readable and writable by the app. Running `update` when there was nothing newer fetched the script from this repo, checked the release, and left the service and data alone. An update to a newer release has not been tested yet.
 
 ### By hand
 
