@@ -71,6 +71,17 @@ const timerSeconds = (e) => e.hold_seconds || e.duration_seconds || 0;
 const holdReps = (e) => (kindOf(e) === "hold" && e.reps > 1 ? e.reps : 1);
 const runSeconds = (e) => (kindOf(e) === "hold" ? e.hold_seconds * holdReps(e) : timerSeconds(e));
 const sidesOf = (e) => (e.per_side ? ["Left side", "Right side"] : [null]);
+/* The four ways to do an exercise, as the form asks about them. `fields` are the numbers that matter for it, `need` the one that
+   must be filled in. Nothing here is stored: kindOf() above works it out again from the numbers. */
+const KINDS = {
+  reps: { title: "Count reps", sub: "You tap Done after each set.", fields: ["reps", "reps_max"], need: "reps", repsLabel: "Reps",
+    needMsg: "How many reps? Enter a number, or choose Just do it.", needHint: "Enter the reps and the summary shows here." },
+  hold: { title: "Hold each rep", sub: "It counts down every rep.", fields: ["reps", "hold_seconds"], need: "hold_seconds", repsLabel: "Reps in each set (optional)",
+    needMsg: "How many seconds is each hold?", needHint: "Enter the seconds per hold and the summary shows here." },
+  duration: { title: "Timed set", sub: "One countdown for the set.", fields: ["duration_seconds", "reps"], need: "duration_seconds", repsLabel: "Reps in the set (optional)",
+    needMsg: "How many seconds is the set?", needHint: "Enter the seconds per set and the summary shows here." },
+  bare: { title: "Just do it", sub: "Nothing to count.", fields: [], need: null, repsLabel: "Reps" },
+};
 
 function exSummary(e) {
   const n = e.sets || 1, k = kindOf(e);
@@ -408,20 +419,30 @@ async function viewExercises() {
     const editing = mode && mode !== "new" ? mode : null;
     const e = draft || editing || blank;
     const val = (v) => (v == null ? "" : esc(v));
+    const kind = e.kind || (editing ? kindOf(editing) : "reps");
+    /* A number you can type or nudge with - and +, so nobody has to aim at a tiny spinner on a phone. */
+    const stepper = (id, name, label, value, { min = 1, step = 1, more = "More", less = "Fewer", forKinds = "reps hold duration bare" } = {}) => `
+      <div class="field stepfield" data-for="${forKinds}"><label for="${id}" id="${id}-label">${label}</label>
+        <div class="stepper"><button type="button" data-step="${id}" data-delta="-${step}" data-min="${min}" aria-label="${less} ${label.toLowerCase()}">&minus;</button>
+          <input id="${id}" name="${name}" type="number" inputmode="numeric" min="${min}" value="${val(value)}">
+          <button type="button" data-step="${id}" data-delta="${step}" data-min="${min}" aria-label="${more} ${label.toLowerCase()}">+</button></div></div>`;
     const form = mode ? `
       <form class="panel" id="exform" style="margin-top:1.2rem" novalidate>
         <h3 style="margin-top:0">${editing ? "Edit exercise" : "Add an exercise"}</h3>
         <div class="field"><label for="f-name">Name</label><input id="f-name" name="name" required value="${esc(e.name)}"></div>
+        <fieldset class="kinds"><legend>How do you do it?</legend><div class="kind-grid">
+          ${Object.entries(KINDS).map(([k, d]) => `<label class="kind"><input type="radio" name="kind" value="${k}" ${k === kind ? "checked" : ""}><span><b>${d.title}</b><small>${d.sub}</small></span></label>`).join("")}</div></fieldset>
+        ${stepper("f-sets", "sets", "Sets", e.sets, { more: "More", less: "Fewer" })}
+        ${stepper("f-hold", "hold_seconds", "Seconds per hold", e.hold_seconds, { step: 5, forKinds: "hold" })}
+        ${stepper("f-dur", "duration_seconds", "Seconds per set", e.duration_seconds, { step: 5, forKinds: "duration" })}
+        ${stepper("f-reps", "reps", "Reps", e.reps, { forKinds: "reps hold duration" })}
+        <p class="hint" id="f-reps-hint" data-for="hold" hidden>With reps filled in, every set is that many holds in a row. Leave it empty for one hold per set.</p>
         <div class="fields">
-          <div class="field"><label for="f-sets">Sets</label><input id="f-sets" name="sets" type="number" inputmode="numeric" min="1" value="${val(e.sets)}"></div>
-          <div class="field"><label for="f-reps">Reps</label><input id="f-reps" name="reps" type="number" inputmode="numeric" min="0" value="${val(e.reps)}"></div>
-          <div class="field"><label for="f-max">Max reps</label><input id="f-max" name="reps_max" type="number" inputmode="numeric" min="0" value="${val(e.reps_max)}"></div>
-          <div class="field"><label for="f-wt">Weight (lb)</label><input id="f-wt" name="weight_lbs" type="number" inputmode="decimal" min="0" step="any" value="${val(e.weight_lbs)}"></div>
-          <div class="field"><label for="f-hold">Hold (s)</label><input id="f-hold" name="hold_seconds" type="number" inputmode="numeric" min="1" value="${val(e.hold_seconds)}"></div>
-          <div class="field"><label for="f-dur">Duration (s)</label><input id="f-dur" name="duration_seconds" type="number" inputmode="numeric" min="1" value="${val(e.duration_seconds)}"></div>
+          <div class="field" data-for="reps"><label for="f-max">Up to (optional)</label><input id="f-max" name="reps_max" type="number" inputmode="numeric" min="0" value="${val(e.reps_max)}" placeholder="for 8-10, type 10"></div>
+          <div class="field" data-for="reps hold duration bare"><label for="f-wt">Weight, lb (optional)</label><input id="f-wt" name="weight_lbs" type="number" inputmode="decimal" min="0" step="any" value="${val(e.weight_lbs)}"></div>
         </div>
-        <p class="hint">Fill in Hold to count down each rep (with Reps set, every set is that many holds in a row), or Duration for one countdown per set. Leave both empty and the timer shows your reps and waits for you to tap Done. Leave everything empty for a simple tap-when-finished exercise.</p>
         <label class="check-line"><input type="checkbox" name="per_side" ${e.per_side ? "checked" : ""}> Do each set on both sides (left, then right)</label>
+        <p class="sum" id="f-sum" role="status" aria-live="polite"></p>
         <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(e.notes)}</textarea></div>
         ${multi() && (!editing || editing.mine) ? scopeField(e.shared) : ""}
         ${editing && !editing.mine && multi() ? `<p class="hint">${editing.owner_name ? `Made by ${esc(editing.owner_name)}. ` : "A starter exercise. "}You can change it because you're an admin.</p>` : ""}
@@ -439,14 +460,17 @@ async function viewExercises() {
     $view.innerHTML = `
       <div class="section-head" style="margin-top:0"><h1>Exercises</h1>
         ${mode ? "" : '<button class="primary" id="new">Add exercise</button>'}</div>
+      ${mode || !exercises.length ? "" : '<p class="muted" style="margin-top:-.4rem">Tap one to mark it done or change it.</p>'}
       ${form}
       ${exercises.length ? `<div class="rows" style="margin-top:1.2rem">${exercises.map((x) => `
-        <div class="item"><div class="body"><div class="title">${esc(x.name)}</div><div class="muted">${esc(exSummary(x))}</div>
-          ${x.notes ? `<div class="muted">${esc(x.notes)}</div>` : ""}${partChips(x.parts, bp.parts)}${scopeLine(x)}</div>
-          <div class="tools" style="flex-direction:column;align-items:stretch">
-            <button class="small" data-log="${x.id}" aria-label="Log ${esc(x.name)} as done today">Log</button>
-            ${x.can_edit ? `<button class="small quiet" data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
-            <button class="small danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button>` : ""}</div></div>`).join("")}</div>`
+        <details class="item ex"><summary>
+          <div class="body"><div class="title">${esc(x.name)}</div><div class="muted">${esc(exSummary(x))}</div>
+            ${partChips(x.parts, bp.parts)}${scopeLine(x)}</div><span class="chev" aria-hidden="true"></span></summary>
+          <div class="ex-more">
+            ${x.notes ? `<p class="ex-notes">${esc(x.notes)}</p>` : ""}
+            <button class="solid" data-log="${x.id}" aria-label="Log ${esc(x.name)} as done today">Log</button>
+            ${x.can_edit ? `<div class="ex-pair"><button data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
+              <button class="danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button></div>` : ""}</div></details>`).join("")}</div>`
         : '<p class="empty">No exercises yet. Add your first one.</p>'}
       <div id="parts-manager"></div>
       <div class="section-head"><h2>Profiles</h2></div>
@@ -469,21 +493,47 @@ async function viewExercises() {
 
     document.getElementById("new")?.addEventListener("click", () => { draw("new"); document.getElementById("f-name").focus(); });
     document.getElementById("cancel")?.addEventListener("click", () => draw(null));
-    const readForm = () => {
-      const f = document.getElementById("exform"), fd = new FormData(f);
+    const f = document.getElementById("exform");
+    /* What is on the form. Numbers that belong to another answer are dropped, unless the form is only being put back on screen
+       (after a mistake, or a new body part), when they stay so that switching back finds them. */
+    const readForm = (keepAll) => {
+      const fd = new FormData(f), k = f.elements.kind.value, keep = KINDS[k].fields;
+      const pick = (name) => (keepAll || keep.includes(name) ? numVal(fd.get(name)) : null);
       return {
-        name: fd.get("name").trim(), sets: numVal(fd.get("sets")), reps: numVal(fd.get("reps")), reps_max: numVal(fd.get("reps_max")),
-        hold_seconds: numVal(fd.get("hold_seconds")), duration_seconds: numVal(fd.get("duration_seconds")),
+        kind: k, name: fd.get("name").trim(), sets: numVal(fd.get("sets")), reps: pick("reps"), reps_max: pick("reps_max"),
+        hold_seconds: pick("hold_seconds"), duration_seconds: pick("duration_seconds"),
         weight_lbs: numVal(fd.get("weight_lbs")), per_side: f.per_side.checked, notes: fd.get("notes"),
         parts: fd.getAll("part").map(Number),
         ...(fd.has("shared") ? { shared: fd.get("shared") === "1" } : {}), // only when the choice is on the form
       };
     };
+    if (f) {
+      /* Show only the fields that go with how you do it. What you typed stays if you switch and switch back. */
+      const syncKind = () => {
+        const k = f.elements.kind.value;
+        f.querySelectorAll("[data-for]").forEach((el) => { el.hidden = !el.dataset.for.split(" ").includes(k); });
+        document.getElementById("f-reps-label").textContent = KINDS[k].repsLabel;
+      };
+      const updateSum = () => {
+        const d = readForm(), need = KINDS[d.kind].need, el = document.getElementById("f-sum");
+        if (need && !d[need]) { el.textContent = KINDS[d.kind].needHint; return; }
+        el.textContent = `${exSummary(d)}. About ${Math.max(1, Math.round(estSeconds(d) / 60))} min${timerSeconds(d) ? " with rests" : ""}.`;
+      };
+      f.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
+        const input = document.getElementById(b.dataset.step), min = Number(b.dataset.min), delta = Number(b.dataset.delta);
+        const cur = input.value === "" ? null : Number(input.value);
+        input.value = cur == null ? (delta > 0 ? String(Math.max(min, delta)) : "") : String(Math.max(min, cur + delta));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }));
+      f.addEventListener("input", updateSum);
+      f.addEventListener("change", () => { syncKind(); updateSum(); });
+      syncKind(); updateSum();
+    }
     document.getElementById("addpart")?.addEventListener("click", async (ev) => {
       const name = document.getElementById("newpart").value.trim();
       if (!name || ev.currentTarget.disabled) return;
       ev.currentTarget.disabled = true;
-      const d = readForm();
+      const d = readForm(true);
       try {
         const used = new Set(bp.parts.map((p) => p.color));
         const color = bp.colors.find((c) => !used.has(c)) || bp.colors[bp.parts.length % bp.colors.length];
@@ -496,14 +546,19 @@ async function viewExercises() {
     document.getElementById("newpart")?.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); document.getElementById("addpart").click(); } });
     document.getElementById("exform")?.addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      const d = readForm();
-      if (!d.name) return draw(mode, d, "Enter a name for the exercise.");
+      const d = readForm(), { kind: k, ...payload } = d; // "kind" is only how the form is laid out; the exercise is its numbers
+      if (!d.name) return draw(mode, readForm(true), "Enter a name for the exercise.");
+      if (!(d.sets >= 1)) return draw(mode, readForm(true), "How many sets? Enter 1 or more.");
+      if (KINDS[k].need && !d[KINDS[k].need]) return draw(mode, readForm(true), KINDS[k].needMsg);
       if (ev.submitter) ev.submitter.disabled = true; // a double tap must not add it twice
       try {
-        if (editing) await api("PUT", `/api/exercises/${editing.id}`, d); else await api("POST", "/api/exercises", d);
+        if (editing) await api("PUT", `/api/exercises/${editing.id}`, payload); else await api("POST", "/api/exercises", payload);
         await reload(); draw(null);
-      } catch (err) { draw(mode, d, err.message); }
+      } catch (err) { draw(mode, readForm(true), err.message); }
     });
+    $view.querySelectorAll("details.ex").forEach((d) => d.addEventListener("toggle", () => {
+      if (d.open) $view.querySelectorAll("details.ex[open]").forEach((o) => { if (o !== d) o.open = false; });
+    }));
     $view.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { draw(exercises.find((x) => x.id == b.dataset.edit)); scrollTo(0, 0); }));
     $view.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
       const gone = exercises.find((x) => x.id == b.dataset.del);

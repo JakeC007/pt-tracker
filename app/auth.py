@@ -145,8 +145,8 @@ def begin_attempt(conn, profile_id, now=None):
     """Take the write lock, then either refuse (returns the seconds to wait) or count this password try before it is
     checked (returns 0). Counting first, under the lock, means parallel guesses can't all slip past one check.
     The caller commits, checks the password, and calls clear_failures on success."""
-    now = time.time() if now is None else now
     conn.execute("BEGIN IMMEDIATE")
+    now = time.time() if now is None else now  # read once the lock is ours, so a try that had to wait isn't judged by an older clock than the try before it
     wait = retry_after(conn, profile_id, now)
     if wait:
         conn.rollback()

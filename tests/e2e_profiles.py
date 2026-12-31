@@ -53,7 +53,7 @@ try:
             page.click("#who-switch"); page.wait_for_selector(".tiles")
             page.locator(".tile", has_text=name).click()
         def add_exercise(name, shared=None):
-            open_page("exercises", "#new"); page.click("#new"); page.fill("#f-name", name)
+            open_page("exercises", "#new"); page.click("#new"); page.fill("#f-name", name); page.click(".kind:has-text('Just do it')")
             if shared is not None: page.check(f'input[name="shared"][value="{"1" if shared else "0"}"]')
             page.click("#exform button[type=submit]"); page.wait_for_selector(f".item .title:text-is('{name}')")
 
@@ -180,7 +180,7 @@ try:
         page2.click("#who-switch"); page2.wait_for_selector(".tiles"); page2.locator(".tile", has_text="Sam").click()
         page2.wait_for_selector("#who .who-name:has-text('Sam')")
         check("Me" in text("#who .who-name"), "(setup) tab two switched the shared cookie to Sam; tab one still says Me")
-        page.locator("[data-log]").first.click()
+        page.locator("details.ex summary").first.click(); page.locator("[data-log]").first.click()
         page.wait_for_selector("#who .who-name:has-text('Sam')")
         page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('now signed in as Sam')")
         hist = page2.evaluate("fetch('/api/history').then(r => r.json())")
@@ -229,7 +229,7 @@ try:
         # a Log that the server skipped (made personal by its owner meanwhile) must not say Logged
         open_page("exercises", "#new")
         page.route("**/api/logs", lambda r: r.fulfill(status=201, content_type="application/json", body='{"logged": 0, "skipped": 1}'))
-        page.locator("[data-log]").first.click()
+        page.locator("details.ex summary").first.click(); page.locator("[data-log]").first.click()
         page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('nothing was logged')")
         check(page.locator("[data-log]:text-is('Logged')").count() == 0, "a Log that saved nothing says so and doesn't turn into Logged")
         page.unroute("**/api/logs")

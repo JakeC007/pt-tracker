@@ -14,7 +14,7 @@ I wanted a local, private exercise tracker for me and my physical therapist, to 
 
 It is built for a phone. Open it in the browser, then add it to your home screen and run workouts from there.
 
-You see your therapist, who gives you exercises. You add them on the Exercises page (sets, reps, a hold or a timed set, and whether you do each side), put them in a playlist, and run the playlist at home.
+You see your therapist, who gives you exercises. You add them on the Exercises page, put them in a playlist, and run the playlist at home. Adding one starts with a question, "How do you do it?": count reps, hold each rep, a timed set, or just do it. The form then asks only for the numbers that go with your answer, with big - and + buttons, and a line under them sums it up ("3 sets of 12, each side. About 3 min."). On the list, tap an exercise to open it and log it as done, edit it or delete it.
 
 The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. The number is big enough to read from a phone propped on the floor, and turning the phone on its side gives it the left half of the screen. Each playlist has its own paper colour, finished sets are ticked off, and rest is a gold page. It tries to keep the screen on while you work out (see the HTTPS note below).
 
@@ -131,6 +131,7 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/e2e_polish.py
     python tests/e2e_profiles.py
     python tests/e2e_runscreen.py
+    python tests/e2e_exercises.py
     python tests/test_backup.py
     python tests/test_restore.py
     python tests/test_hardening.py

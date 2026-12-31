@@ -113,14 +113,16 @@ try:
 
         # the form explains it
         page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#new"); page.click("#new")
-        check("every set is that many holds" in page.inner_text(".hint"), "the exercise form explains Reps together with Hold")
+        page.click(".kind:has-text('Hold each rep')")
+        check("every set is that many holds" in page.inner_text("#f-reps-hint"), "the exercise form explains Reps together with Hold")
 
         # ============ 2. tap targets and contrast (real clock from here on)
         ctx.close()   # one tab only from here on: with several, headless Edge flips tabs between visible and hidden
         ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
         page2 = ctx2.new_page(); page = page2
         page.on("pageerror", lambda e: errors.append(str(e))); page.on("dialog", on_dialog)
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-edit]")
+        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-edit]", state="attached")
+        page.locator("details.ex summary").first.click()   # Log, Edit and Delete are inside the row, so open one
         small = page.evaluate("[...document.querySelectorAll('button.small, .btn.small')].map(b => Math.round(b.getBoundingClientRect().height))")
         check(small and min(small) >= 44, f"small buttons are at least 44px tall (smallest {min(small)}px of {len(small)})")
         page.goto(f"{BASE}/#/home"); page.wait_for_selector("#goal")
@@ -146,9 +148,9 @@ try:
         page.emulate_media(color_scheme="light")
 
         # ============ 3. a failed request nothing else handles shows a message
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-del]")
+        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-del]", state="attached")
         page.route("**/api/exercises/*", lambda r: r.abort() if r.request.method == "DELETE" else r.continue_())
-        page.locator("[data-del]").first.click()
+        page.locator("details.ex summary").first.click(); page.locator("[data-del]").first.click()
         page.wait_for_selector("#toast.show")
         check("No connection" in page.inner_text("#toast"), f"offline delete shows a toast: {page.inner_text('#toast')!r}")
         check(page.get_attribute("#toast", "role") == "status", "the toast is announced to screen readers")
@@ -206,7 +208,7 @@ try:
         held.clear(); page.wait_for_timeout(600)
         check(page.locator(".week").count() == 0 and page.locator(".heat").count() == 1, "a slow Today page doesn't draw over History")
         page.evaluate(f"location.hash = '#/run/{pl_two}'"); page.wait_for_timeout(300)
-        page.evaluate("location.hash = '#/exercises'"); page.wait_for_selector("[data-edit]")
+        page.evaluate("location.hash = '#/exercises'"); page.wait_for_selector("[data-edit]", state="attached")
         for r in held: r.continue_()
         held.clear(); page.wait_for_timeout(600)
         check(page.locator(".runner").count() == 0 and not page.evaluate("document.body.classList.contains('running')"),
@@ -237,6 +239,9 @@ try:
         # ============ 8. audio comes back after an interruption (phone call, Siri)
         page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week")
         page.goto(f"{BASE}/#/run/{pl_two}"); page.wait_for_selector(".runner"); tap("Start")
+        # Headless Edge sometimes flips the page between visible and hidden on its own, and the app (rightly) revives the audio
+        # when that happens, which would add to the counts below. Block real visibility events here; the synthetic one this test sends is let through.
+        page.evaluate("window.addEventListener('visibilitychange', (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true)")
         page.evaluate("""window.__resumed = 0; window.__played = 0;
           audioCtx = {state: 'interrupted', resume() { window.__resumed++; return Promise.resolve(); }, createOscillator() { throw new Error('stop here'); }};
           silentAudio = {paused: true, play() { window.__played++; return Promise.resolve(); }, pause() {}};""")

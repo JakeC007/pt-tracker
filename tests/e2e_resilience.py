@@ -108,7 +108,8 @@ try:
 
         # ---- 5. quick 'Log' button: a double tap logs once
         wipe_today(); posts.clear()
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-log]")
+        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-log]", state="attached")
+        page.locator(f'details.ex:has([data-log="{ex["Foxtrot lift"]}"]) summary').click()   # the Log button is inside the row
         page.locator(f'[data-log="{ex["Foxtrot lift"]}"]').dblclick(); page.wait_for_function(f"document.querySelector('[data-log=\"{ex['Foxtrot lift']}\"]').textContent === 'Logged'")
         check(len(posts) == 1 and len(todays_items()) == 1, f"double tap on Log sends one request ({len(posts)}) and logs once ({len(todays_items())})")
 
