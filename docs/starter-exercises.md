@@ -4,6 +4,10 @@ A new install gets 18 general exercises and 3 sample playlists, loaded once on t
 `app/exercises.json`, `app/seed_body_parts.json` and `app/seed_playlists.json`. After that your own database
 is the source of truth: edit, delete or add whatever you like in the app.
 
+**This is a home-built tracker, and nobody has verified these exercises.** The author is not a clinician and can't source or verify
+them or vouch that they are correct or right for you. They were gathered from public health pages with help from an AI assistant.
+The app has no pictures or videos of exercises for the same reason.
+
 **This is a tracker, not medical advice.** The numbers are conservative general-fitness defaults, picked from the
 gentler end of what public sources suggest. They are not a prescription. Check with your doctor or physical therapist
 before starting any exercise program, and stop if something hurts.

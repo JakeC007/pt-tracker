@@ -8,6 +8,8 @@ The point is privacy. Your exercises and history live in one SQLite file in a co
 
 > **Not medical advice. Not a lock.** PT Tracker keeps track of exercises. It doesn't tell you what to do, and the starter exercises are general defaults, not a prescription. Check with your doctor or physical therapist, and stop if something hurts. Profiles can have a password, but they don't have to, and a profile without one opens with a tap. Use it on your home network or over a VPN, and keep it off the open internet.
 
+> **Home built, and the exercises are unverified.** I made this at home. I'm not a clinician, and I can't source or verify the starter exercises or vouch that they are correct or right for you. They were gathered from public health pages with help from an AI assistant, and the pages are listed in [docs/starter-exercises.md](docs/starter-exercises.md). That is also why the app has no pictures or videos of exercises: I couldn't stand behind them. Use what your own therapist gave you.
+
 ## Using it
 
 It is built for a phone. Open it in the browser, then add it to your home screen and run workouts from there.
