@@ -4,7 +4,7 @@ A small physical therapy exercise tracker that you host yourself, in a Proxmox L
 
 The point is privacy. Your exercises and history live in one SQLite file in a container you own. There is no cloud service, no sign-up and no analytics, and the app makes no requests to anything outside the container (the fonts are bundled).
 
-[One or two sentences from the owner on why they made it.]
+I wanted a local, private exercise tracker for me and my physical therapist, to keep me accountable. I also built it as a demo project to learn how to use Claude Code.
 
 > **Not medical advice. Not a lock.** PT Tracker keeps track of exercises. It doesn't tell you what to do, and the starter exercises are general defaults, not a prescription. Check with your doctor or physical therapist, and stop if something hurts. Profiles can have a password, but they don't have to, and a profile without one opens with a tap. Use it on your home network or over a VPN, and keep it off the open internet.
 
