@@ -101,6 +101,6 @@ Most of the code was written by Claude Code, Anthropic's coding assistant, and I
 
 ## Licence
 
-[Licence not chosen yet.]
+PT Tracker is free software under the [GNU General Public License v3.0](LICENSE). The two bundled fonts have their own licence files (SIL Open Font License) next to them in `app/static/fonts/`, and the installer scripts follow community-scripts' MIT-licensed templates, with their credit line kept in the file headers.
 
 PT Tracker is not affiliated with or endorsed by Proxmox or Tailscale.

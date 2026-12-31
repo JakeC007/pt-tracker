@@ -4,12 +4,10 @@ Things to do before this folder goes on GitHub, and what to do after. Delete thi
 
 ## Before anything is public
 
-1. **Pick a licence** and add a `LICENSE` file. MIT is the shortest and matches community-scripts. Apache-2.0 adds a patent grant.
-   AGPL-3.0 makes anyone who runs a modified copy as a network service share their changes. The installer scripts
-   follow community-scripts' MIT templates, so keep the credit line in their headers either way.
-2. **Pick the repo name and GitHub account.** Then replace `OWNER/REPO` in `ct/pt-tracker.sh` and `install/pt-tracker-install.sh`
-   (it appears on line 2, in a `Source:` comment and in the `fetch_and_deploy_gh_release` / `check_for_gh_release` calls), and run
-   `python tests/test_installer.py --release`, which fails while the placeholder is left.
+1. ~~Pick a licence.~~ Done: GPL-3.0 (`LICENSE`, text from gnu.org). The installer scripts follow community-scripts' MIT templates,
+   so keep the credit line in their headers.
+2. ~~Pick the repo name.~~ Done: `JakeC007/pt-tracker`, filled in on line 2, the `Source:` comments and the `fetch_and_deploy_gh_release` /
+   `check_for_gh_release` calls. `python tests/test_installer.py --release` fails if a placeholder comes back.
 3. **Check the starter-exercise sources** in `docs/starter-exercises.md`. Several were only seen as search summaries.
    Open every link, drop the ones that don't load or don't say what the table says, and look at the Harvard Health domain in
    particular. The easy walk has no source at all.

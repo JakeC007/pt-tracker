@@ -2,7 +2,7 @@
 
 # PT Tracker installer. It runs inside the new container; the ct/pt-tracker.sh script on the Proxmox host sends it in.
 # The layout and helper calls follow the community-scripts templates (MIT, community-scripts ORG).
-# Source: https://github.com/OWNER/REPO
+# Source: https://github.com/JakeC007/pt-tracker
 
 source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
 color
@@ -17,7 +17,7 @@ $STD apt install -y python3-flask gunicorn
 msg_ok "Installed Dependencies"
 
 # The release archive holds the whole repository, so the app ends up in /opt/pt-tracker/app.
-fetch_and_deploy_gh_release "pt-tracker" "OWNER/REPO" "tarball"
+fetch_and_deploy_gh_release "pt-tracker" "JakeC007/pt-tracker" "tarball"
 
 msg_info "Creating Service"
 # The unit sets PT_DB=/var/lib/pt-tracker/pt.db, runs as a throwaway user (DynamicUser) and

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-_CS_DEFAULT_URL="https://raw.githubusercontent.com/OWNER/REPO/main"
+_CS_DEFAULT_URL="https://raw.githubusercontent.com/JakeC007/pt-tracker/main"
 _cs_boot="${COMMUNITY_SCRIPTS_CORE_DIR:-$(dirname "${BASH_SOURCE[0]}")/../../core}/core/build.func"
 source "$_cs_boot" 2>/dev/null || source <(curl -fsSL "${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}/core/build.func")
 # PT Tracker: creates a Proxmox LXC container and installs the app in it.
 # The layout and helper calls follow the community-scripts templates (MIT, community-scripts ORG).
 # Line 2 points the engine at this repository for the scripts. Without it, running the script through
 # `bash -c "$(curl ...)"` would look for install/pt-tracker-install.sh in community-scripts' repository.
-# Source: https://github.com/OWNER/REPO
+# Source: https://github.com/JakeC007/pt-tracker
 
 APP="PT-Tracker"
 var_tags="${var_tags:-health;tracker}"
@@ -32,7 +32,7 @@ function update_script() {
     exit
   fi
 
-  if check_for_gh_release "pt-tracker" "OWNER/REPO"; then
+  if check_for_gh_release "pt-tracker" "JakeC007/pt-tracker"; then
     # The data lives in /var/lib/pt-tracker, outside the code folder, so an update does not touch it.
     # A copy goes to /root first anyway (taken while the app runs, which backup.py supports).
     msg_info "Saving a copy of your data"
@@ -45,7 +45,7 @@ function update_script() {
     systemctl stop pt-tracker
     msg_ok "Stopped Service"
 
-    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pt-tracker" "OWNER/REPO" "tarball"
+    CLEAN_INSTALL=1 fetch_and_deploy_gh_release "pt-tracker" "JakeC007/pt-tracker" "tarball"
 
     # A new release may change the service file.
     cp /opt/pt-tracker/deploy/pt-tracker.service /etc/systemd/system/pt-tracker.service
