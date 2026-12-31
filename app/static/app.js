@@ -1,0 +1,833 @@
+"use strict";
+
+const REST_SECONDS = 15; // rest between timed sets / sides
+
+const $view = document.getElementById("view");
+const api = async (method, url, body) => {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  return res.json();
+};
+/* A failed request that nothing else handles still has to tell the person. */
+const explain = (err) => (err instanceof TypeError ? "No connection. Check your Wi-Fi and try again." : (err && err.message) || "Something went wrong. Try again.");
+let toastTimer = null;
+function toast(text) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  t.textContent = text; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 6000);
+}
+window.addEventListener("unhandledrejection", (ev) => { toast(explain(ev.reason)); });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const fmtClock = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const secs = (s) => (s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? " " + (s % 60) + " s" : ""}` : `${s} s`);
+/* Only known colour names ever reach a style attribute, whatever is in the data. */
+const COLOR_NAMES = ["blue", "red", "yellow", "green", "black", "orange", "purple", "teal", "pink"];
+const colorVar = (c) => `var(--c-${COLOR_NAMES.includes(c) ? c : "blue"})`;
+/* crypto.randomUUID() needs HTTPS; getRandomValues works on plain http too. */
+const uuid = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/* A finished set is written to the phone straight away and removed only once the server confirms the save,
+   so a dropped connection, reload or swipe-back never loses a workout. */
+const PENDING_KEY = "pt-unsaved-workouts";
+const readPending = () => { try { return JSON.parse(localStorage.getItem(PENDING_KEY) || "[]"); } catch (_) { return []; } };
+const writePending = (list) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(list)); } catch (_) { /* storage full or blocked */ } };
+const upsertPending = (w) => writePending([...readPending().filter((x) => x.id !== w.id), w]);
+const removePending = (id) => writePending(readPending().filter((x) => x.id !== id));
+const postWorkout = (w) => api("POST", "/api/logs", { date: w.date, workout_id: w.id, playlist_name: w.playlist_name, entries: w.entries });
+const list = (names) => (names.length <= 1 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
+
+/* ---------------- exercise model ---------------- */
+const repsText = (e) => (e.reps == null ? "" : e.reps_max && e.reps_max > e.reps ? `${e.reps}-${e.reps_max}` : `${e.reps}`);
+const weightText = (e) => (e.weight_lbs ? `${e.weight_lbs} lb` : "");
+/* hold = countdown per rep (a set is Reps x Hold); duration = countdown for the whole set; reps = tap Done; bare = tap Done */
+const kindOf = (e) => (e.hold_seconds ? "hold" : e.duration_seconds ? "duration" : e.reps != null ? "reps" : "bare");
+const timerSeconds = (e) => e.hold_seconds || e.duration_seconds || 0;
+const holdReps = (e) => (kindOf(e) === "hold" && e.reps > 1 ? e.reps : 1);
+const runSeconds = (e) => (kindOf(e) === "hold" ? e.hold_seconds * holdReps(e) : timerSeconds(e));
+const sidesOf = (e) => (e.per_side ? ["Left side", "Right side"] : [null]);
+
+function exSummary(e) {
+  const n = e.sets || 1, k = kindOf(e);
+  const bits = [];
+  if (k === "reps") bits.push(`${plural(n, "set")} of ${repsText(e)}`);
+  else if (k === "hold") bits.push(holdReps(e) > 1 ? `${plural(n, "set")} of ${holdReps(e)}, ${secs(e.hold_seconds)} hold each` : `${plural(n, "set")}, ${secs(e.hold_seconds)} hold`);
+  else if (k === "duration") bits.push(n === 1 ? secs(e.duration_seconds) : `${plural(n, "set")}, ${secs(e.duration_seconds)} each`);
+  else bits.push(n === 1 ? "Do once" : plural(n, "set"));
+  if (e.per_side) bits.push("each side");
+  if (e.weight_lbs) bits.push(weightText(e));
+  return bits.join(", ");
+}
+function estSeconds(e) {
+  const runs = (e.sets || 1) * sidesOf(e).length, t = runSeconds(e);
+  return runs * (t || 30) + (t ? (runs - 1) * REST_SECONDS : 0);
+}
+const estMinutes = (items) => Math.max(1, Math.round(items.reduce((a, e) => a + estSeconds(e), 0) / 60));
+const playlistMeta = (p) => `${plural(p.items.length, "exercise")}, about ${estMinutes(p.items)} min`;
+
+/* Body parts are loaded once per view; chips render a colored swatch + name. */
+const partChips = (ids, parts) => {
+  const picked = ids.map((id) => parts.find((p) => p.id === id)).filter(Boolean);
+  return picked.length ? `<div class="chips">${picked.map((p) => `<span class="chip"><i class="swatch" style="background:${colorVar(p.color)}"></i>${esc(p.name)}</span>`).join("")}</div>` : "";
+};
+
+/* ---------------- audio / wake lock ---------------- */
+let audioCtx = null, silentAudio = null;
+function silentWavUrl() {
+  const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+/* Must be called from a tap. iOS mutes Web Audio on the silent switch unless the page is in a "playback" session. */
+function unlockAudio() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = "playback";
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (!silentAudio) {
+      silentAudio = new Audio(silentWavUrl());
+      silentAudio.loop = true;
+    }
+    silentAudio.play().catch(() => {});
+  } catch (_) { /* audio unavailable */ }
+}
+function releaseAudio() { try { silentAudio?.pause(); } catch (_) {} }
+/* A phone call, Siri or another app can stop the audio session. Bring it back (from a tap or when the page returns). */
+function resumeAudio() {
+  try {
+    if (audioCtx && audioCtx.state !== "running") audioCtx.resume();
+    if (silentAudio && silentAudio.paused) silentAudio.play().catch(() => {});
+  } catch (_) { /* audio unavailable */ }
+}
+function beep(freq = 880, ms = 120, vol = 0.3) {
+  try {
+    if (!audioCtx) return;
+    if (audioCtx.state !== "running") audioCtx.resume(); // "interrupted" on iOS counts too
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = freq; o.type = "sine"; g.gain.value = vol;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + ms / 1000);
+  } catch (_) { /* audio unavailable */ }
+}
+const endBeep = () => { beep(880, 180); setTimeout(() => beep(1175, 320), 220); };
+const wakeLockAvailable = () => window.isSecureContext && "wakeLock" in navigator;
+let wakeLock = null;
+async function lockScreen() { try { if (wakeLockAvailable()) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {} }
+function unlockScreen() { try { wakeLock?.release(); } catch (_) {} wakeLock = null; }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && runner && !runner.finished) { lockScreen(); resumeAudio(); runner.tick?.(); }
+});
+
+/* ---------------- router ---------------- */
+let cleanup = null;
+/* Every navigation bumps this. A slow page that finishes loading after you've moved on checks it and stays quiet. */
+let routeSeq = 0;
+function setPhase(name) {
+  document.body.classList.remove("phase-work", "phase-rest", "phase-ready", "phase-paused");
+  if (name) document.body.classList.add("phase-" + name);
+}
+function route() {
+  routeSeq++;
+  if (cleanup) { cleanup(); cleanup = null; }
+  document.body.classList.remove("running", "saving");
+  setPhase(null);
+  const hash = location.hash.replace(/^#/, "") || "/home";
+  const [, page, arg] = hash.split("/");
+  document.querySelectorAll("#nav a").forEach((a) => {
+    const on = a.getAttribute("href") === "#/" + page;
+    a.classList.toggle("active", on);
+    on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  });
+  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun };
+  window.scrollTo(0, 0);
+  (views[page] || viewHome)(arg).catch((e) => { $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
+}
+window.addEventListener("hashchange", route);
+window.addEventListener("DOMContentLoaded", route);
+
+/* ---------------- today ---------------- */
+function headline(h) {
+  if (h.streak === 0) return h.total_days ? "Start a new streak" : "Start your first workout";
+  return `${plural(h.streak, "day")} running`;
+}
+function subline(h) {
+  if (h.done_today) return h.streak > 1 ? "You've logged today. See you tomorrow." : "You've logged today. Come back tomorrow to start a streak.";
+  if (h.streak > 0) return `Best run is ${plural(h.longest_streak, "day")}. Log one exercise today to keep this one alive.`;
+  if (h.total_days) return "Log one exercise today to start a new run.";
+  return "Pick a playlist below. The timer walks you through every set.";
+}
+async function viewHome() {
+  const seq = routeSeq;
+  const [h, playlists] = await Promise.all([api("GET", `/api/history?today=${ymd(new Date())}`), api("GET", "/api/playlists")]);
+  if (seq !== routeSeq) return;
+  const ws = parseYmd(h.week_start);
+  const letters = "SMTWTFS";
+  /* One mark per day. Showing up is what counts, so a day with one exercise looks the same as a day with ten:
+     a check on the day's body-part colour (split for combos, as in History). Tap one to see that day. */
+  const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const d = ymd(addDays(ws, i)), v = h.days[d], isToday = d === h.today, future = d > h.today;
+    let mark;
+    if (v) {
+      const label = `${fmtDate(d)}: ${plural(v.exercises, "exercise")}${v.parts.length ? ", " + list(v.parts.map((p) => p.name)) : ""}`;
+      mark = `<a class="dot done" href="#/history/${d}" style="background:${cellBackground(v.parts)}" aria-label="${esc(label)}"><span class="tick">${CHECK}</span></a>`;
+    } else if (isToday) {
+      mark = '<div class="dot pending" role="img" aria-label="Today: nothing logged yet"></div>';
+    } else {
+      mark = `<div class="dot ${future ? "future" : ""}" role="img" aria-label="${esc(fmtDate(d))}: ${future ? "not yet" : "no workout"}"></div>`;
+    }
+    return `<div class="day ${isToday ? "today" : ""}">${mark}${letters[i]}</div>`;
+  }).join("");
+  const todayNames = [...new Set((h.days[h.today]?.items || []).map((r) => r.name))];
+  const shown = todayNames.slice(0, 4), more = todayNames.length - shown.length;
+  const todayLine = todayNames.length ? `<p class="today-line">Today: ${esc(list(more ? [...shown, `${more} more`] : shown))}</p>` : "";
+  const daysDone = h.week_days.length, goalMet = daysDone >= h.weekly_goal;
+  const unsaved = readPending();
+  const NOTICE_KEY = "pt-notice-seen";
+  let noticeSeen = false;
+  try { noticeSeen = localStorage.getItem(NOTICE_KEY) === "1"; } catch (_) { /* storage blocked: just show it each time */ }
+  $view.innerHTML = `
+    ${noticeSeen ? "" : `<div class="panel" id="notice" role="note"><b>Before you start</b>
+      <p>PT Tracker only keeps track of your exercises. It is not medical advice. Check with your doctor or physical therapist before starting any exercise program, and stop if something hurts.</p>
+      <p>There is no login. Keep it on your home network, or reach it through a VPN.</p>
+      <div class="actions" style="margin-top:.6rem"><button class="small" id="notice-ok">Got it</button></div></div>`}
+    ${unsaved.map((w) => `<div class="panel" data-pending="${esc(w.id)}"><b>A workout didn't save</b>
+      <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}. It's stored on this phone.</p>
+      <div class="actions" style="margin-top:.6rem"><button class="primary small" data-save-pending>Save it now</button><button class="small quiet" data-drop-pending>Discard</button></div>
+      <p class="error" data-pending-msg role="alert"></p></div>`).join("")}
+    <p class="date-line">${fmtDate(h.today)}</p>
+    <h1>${headline(h)}</h1>
+    <p>${esc(subline(h))}</p>
+    ${todayLine}
+    <div class="week">${week}</div>
+    <div class="goal muted"><span>${goalMet ? `Goal met: ${daysDone} of ${plural(h.weekly_goal, "day")} this week. Anything more is a bonus.` : `${daysDone} of ${plural(h.weekly_goal, "day")} this week`}</span>
+      <button class="link-btn" id="goal">Change weekly goal</button></div>
+    <div class="section-head"><h2>Start a workout</h2></div>
+    ${playlists.length ? `<div class="rows">${playlists.map((p) => `
+      <div class="item"><div class="body"><div class="title">${esc(p.name)}</div><div class="muted">${playlistMeta(p)}</div></div>
+        <div class="tools"><a class="btn primary" href="#/run/${p.id}" ${p.items.length ? "" : 'aria-disabled="true" style="pointer-events:none;opacity:.35"'}>Start</a></div></div>`).join("")}</div>`
+      : `<p class="empty">You have no playlists yet. <a href="#/playlists">Build your first playlist</a> from your exercises.</p>`}`;
+  document.getElementById("notice-ok")?.addEventListener("click", () => {
+    try { localStorage.setItem(NOTICE_KEY, "1"); } catch (_) { /* storage blocked */ }
+    document.getElementById("notice")?.remove();
+  });
+  $view.querySelectorAll("[data-pending]").forEach((box) => {
+    const w = unsaved.find((x) => x.id === box.dataset.pending);
+    box.querySelector("[data-save-pending]").onclick = async (ev) => {
+      ev.currentTarget.disabled = true;
+      try { await postWorkout(w); removePending(w.id); if (seq === routeSeq) viewHome(); }
+      catch (err) { ev.target.disabled = false; box.querySelector("[data-pending-msg]").textContent = "Couldn't save yet. Check your connection and try again."; }
+    };
+    box.querySelector("[data-drop-pending]").onclick = () => {
+      if (confirm("Discard this workout? It will not be added to your history.")) { removePending(w.id); if (seq === routeSeq) viewHome(); }
+    };
+  });
+  document.getElementById("goal").onclick = async () => {
+    const v = prompt("How many days a week do you want to train? (1 to 7)", h.weekly_goal);
+    if (v == null || !v.trim()) return;
+    try { await api("PUT", "/api/settings", { weekly_goal: v.trim() }); if (seq === routeSeq) viewHome(); }
+    catch (err) { alert(explain(err)); }
+  };
+}
+
+/* ---------------- exercises + body parts ---------------- */
+async function viewExercises() {
+  const seq = routeSeq;
+  let [exercises, bp] = await Promise.all([api("GET", "/api/exercises"), api("GET", "/api/body_parts")]);
+  if (seq !== routeSeq) return;
+  const reload = async () => { [exercises, bp] = await Promise.all([api("GET", "/api/exercises"), api("GET", "/api/body_parts")]); };
+  const numVal = (v) => (v === "" || v == null ? null : Number(v));
+  const blank = { name: "", sets: 1, reps: null, reps_max: null, hold_seconds: null, duration_seconds: null, per_side: false, weight_lbs: null, notes: "", parts: [] };
+
+  const draw = (mode, draft, error) => {
+    if (seq !== routeSeq) return; // the person has moved to another page
+    // mode: null (just the list), "new", or an exercise being edited
+    const editing = mode && mode !== "new" ? mode : null;
+    const e = draft || editing || blank;
+    const val = (v) => (v == null ? "" : esc(v));
+    const form = mode ? `
+      <form class="panel" id="exform" style="margin-top:1.2rem" novalidate>
+        <h3 style="margin-top:0">${editing ? "Edit exercise" : "Add an exercise"}</h3>
+        <div class="field"><label for="f-name">Name</label><input id="f-name" name="name" required value="${esc(e.name)}"></div>
+        <div class="fields">
+          <div class="field"><label for="f-sets">Sets</label><input id="f-sets" name="sets" type="number" inputmode="numeric" min="1" value="${val(e.sets)}"></div>
+          <div class="field"><label for="f-reps">Reps</label><input id="f-reps" name="reps" type="number" inputmode="numeric" min="0" value="${val(e.reps)}"></div>
+          <div class="field"><label for="f-max">Max reps</label><input id="f-max" name="reps_max" type="number" inputmode="numeric" min="0" value="${val(e.reps_max)}"></div>
+          <div class="field"><label for="f-wt">Weight (lb)</label><input id="f-wt" name="weight_lbs" type="number" inputmode="decimal" min="0" step="any" value="${val(e.weight_lbs)}"></div>
+          <div class="field"><label for="f-hold">Hold (s)</label><input id="f-hold" name="hold_seconds" type="number" inputmode="numeric" min="1" value="${val(e.hold_seconds)}"></div>
+          <div class="field"><label for="f-dur">Duration (s)</label><input id="f-dur" name="duration_seconds" type="number" inputmode="numeric" min="1" value="${val(e.duration_seconds)}"></div>
+        </div>
+        <p class="hint">Fill in Hold to count down each rep (with Reps set, every set is that many holds in a row), or Duration for one countdown per set. Leave both empty and the timer shows your reps and waits for you to tap Done. Leave everything empty for a simple tap-when-finished exercise.</p>
+        <label class="check-line"><input type="checkbox" name="per_side" ${e.per_side ? "checked" : ""}> Do each set on both sides (left, then right)</label>
+        <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(e.notes)}</textarea></div>
+        <div class="field"><label id="parts-label">Body parts</label>
+          <div class="checks" role="group" aria-labelledby="parts-label">${bp.parts.map((p) => `
+            <label class="toggle"><input type="checkbox" name="part" value="${p.id}" ${e.parts.includes(p.id) ? "checked" : ""}>
+              <span><i class="swatch" style="background:${colorVar(p.color)}"></i>${esc(p.name)}</span></label>`).join("")}</div>
+          <div class="inline-add"><input id="newpart" placeholder="New body part, like Core" aria-label="New body part name">
+            <button type="button" id="addpart">Add</button></div></div>
+        ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+        <div class="actions" style="margin-top:0"><button class="primary" type="submit">${editing ? "Save changes" : "Add exercise"}</button>
+          <button type="button" class="quiet" id="cancel">Cancel</button></div>
+      </form>` : "";
+
+    $view.innerHTML = `
+      <div class="section-head" style="margin-top:0"><h1>Exercises</h1>
+        ${mode ? "" : '<button class="primary" id="new">Add exercise</button>'}</div>
+      ${form}
+      ${exercises.length ? `<div class="rows" style="margin-top:1.2rem">${exercises.map((x) => `
+        <div class="item"><div class="body"><div class="title">${esc(x.name)}</div><div class="muted">${exSummary(x)}</div>
+          ${x.notes ? `<div class="muted">${esc(x.notes)}</div>` : ""}${partChips(x.parts, bp.parts)}</div>
+          <div class="tools" style="flex-direction:column;align-items:stretch">
+            <button class="small" data-log="${x.id}" aria-label="Log ${esc(x.name)} as done today">Log</button>
+            <button class="small quiet" data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
+            <button class="small danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button></div></div>`).join("")}</div>`
+        : '<p class="empty">No exercises yet. Add your first one.</p>'}
+      <div id="parts-manager"></div>
+      <div class="section-head"><h2>Backup and restore</h2></div>
+      <p class="muted" style="margin-top:-.4rem">The backup file holds everything: exercises, playlists, body parts and history. Keep a copy somewhere safe.</p>
+      <a class="btn" href="/api/export/backup.db" download>Download backup file</a>
+      <h3>Restore from a backup file</h3>
+      <p>Restoring replaces everything in the app with what's in the file. Your current data is saved first, so you can undo it under Earlier versions.</p>
+      <div class="field"><label for="restore-file">Backup file (pt.db)</label>
+        <input id="restore-file" type="file" accept=".db,application/vnd.sqlite3,application/octet-stream"></div>
+      <button id="restore-btn">Restore from file</button>
+      <p id="restore-msg" role="status"></p>
+      <div id="restore-points"></div>
+      <p class="muted" id="app-version" style="margin-top:2rem"></p>`;
+    drawParts();
+    bindRestore();
+    loadPoints();
+    api("GET", "/api/version").then((v) => { const el = document.getElementById("app-version"); if (el) el.textContent = `PT Tracker ${v.version}`; }, () => {});
+
+    document.getElementById("new")?.addEventListener("click", () => { draw("new"); document.getElementById("f-name").focus(); });
+    document.getElementById("cancel")?.addEventListener("click", () => draw(null));
+    const readForm = () => {
+      const f = document.getElementById("exform"), fd = new FormData(f);
+      return {
+        name: fd.get("name").trim(), sets: numVal(fd.get("sets")), reps: numVal(fd.get("reps")), reps_max: numVal(fd.get("reps_max")),
+        hold_seconds: numVal(fd.get("hold_seconds")), duration_seconds: numVal(fd.get("duration_seconds")),
+        weight_lbs: numVal(fd.get("weight_lbs")), per_side: f.per_side.checked, notes: fd.get("notes"),
+        parts: fd.getAll("part").map(Number),
+      };
+    };
+    document.getElementById("addpart")?.addEventListener("click", async (ev) => {
+      const name = document.getElementById("newpart").value.trim();
+      if (!name || ev.currentTarget.disabled) return;
+      ev.currentTarget.disabled = true;
+      const d = readForm();
+      try {
+        const used = new Set(bp.parts.map((p) => p.color));
+        const color = bp.colors.find((c) => !used.has(c)) || bp.colors[bp.parts.length % bp.colors.length];
+        const { id } = await api("POST", "/api/body_parts", { name, color });
+        await reload();
+        d.parts.push(id);
+        draw(mode, d);
+      } catch (err) { draw(mode, d, err.message); }
+    });
+    document.getElementById("newpart")?.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); document.getElementById("addpart").click(); } });
+    document.getElementById("exform")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const d = readForm();
+      if (!d.name) return draw(mode, d, "Enter a name for the exercise.");
+      if (ev.submitter) ev.submitter.disabled = true; // a double tap must not add it twice
+      try {
+        if (editing) await api("PUT", `/api/exercises/${editing.id}`, d); else await api("POST", "/api/exercises", d);
+        await reload(); draw(null);
+      } catch (err) { draw(mode, d, err.message); }
+    });
+    $view.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { draw(exercises.find((x) => x.id == b.dataset.edit)); scrollTo(0, 0); }));
+    $view.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+      if (confirm("Delete this exercise? Your history keeps its past entries.")) { await api("DELETE", `/api/exercises/${b.dataset.del}`); await reload(); draw(null); }
+    }));
+    $view.querySelectorAll("[data-log]").forEach((b) => (b.onclick = async () => {
+      if (b.disabled) return;
+      b.disabled = true; // before the request, so a double tap can't log it twice
+      const x = exercises.find((q) => q.id == b.dataset.log);
+      try {
+        await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
+        b.textContent = "Logged";
+      } catch (_) { b.disabled = false; b.textContent = "Try again"; }
+    }));
+  };
+
+  /* restore: pick a file, show what is in it, confirm, then replace everything */
+  const bindRestore = () => {
+    const msg = document.getElementById("restore-msg");
+    document.getElementById("restore-btn").onclick = async () => {
+      const file = document.getElementById("restore-file").files[0];
+      const say = (text, isError) => { msg.className = isError ? "error" : "muted"; msg.textContent = text; };
+      if (!file) return say("Choose a backup file first.", true);
+      const post = async (url) => {
+        const fd = new FormData(); fd.append("file", file);
+        const res = await fetch(url, { method: "POST", body: fd });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || "The restore didn't work. Try again.");
+        return body;
+      };
+      try {
+        say("Checking the file...");
+        const info = await post("/api/restore/inspect");
+        if (!confirm(`Restore this backup?\n\nIt contains ${info.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.`)) return say("");
+        await post("/api/restore");
+        say("Restored. Reloading...");
+        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
+      } catch (err) { say(err.message, true); }
+    };
+  };
+
+  /* earlier versions: the copy saved just before each restore, so a restore can be undone from the phone */
+  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const loadPoints = async () => {
+    const root = document.getElementById("restore-points");
+    let points = [];
+    try { points = (await api("GET", "/api/restore/points")).points; } catch (_) { return; } // it's an extra; the page works without it
+    if (seq !== routeSeq || !root.isConnected || !points.length) return;
+    root.innerHTML = `<h3>Earlier versions</h3>
+      <p class="muted">Every restore first saves what was in the app. Go back to one of those copies if a restore wasn't what you wanted.</p>
+      <div class="rows">${points.map((p) => `<div class="item"><div class="body"><div class="title">Your data on ${esc(when(p.saved_at))}</div>
+        <div class="muted">${esc(p.text)}</div></div>
+        <div class="tools"><button class="small" data-point="${esc(p.name)}">Go back to this</button></div></div>`).join("")}</div>`;
+    root.querySelectorAll("[data-point]").forEach((b) => (b.onclick = async () => {
+      const p = points.find((x) => x.name === b.dataset.point), msg = document.getElementById("restore-msg");
+      if (!confirm(`Go back to your data from ${when(p.saved_at)}?\n\nIt contains ${p.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.`)) return;
+      b.disabled = true;
+      try {
+        await api("POST", "/api/restore/point", { name: p.name });
+        msg.className = "muted"; msg.textContent = "Restored. Reloading...";
+        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
+      } catch (err) { b.disabled = false; msg.className = "error"; msg.textContent = explain(err); }
+    }));
+  };
+
+  /* body parts manager: add, rename, recolor, delete */
+  const drawParts = () => {
+    const root = document.getElementById("parts-manager");
+    const colorOptions = (sel) => bp.colors.map((c) => `<option value="${c}" ${c === sel ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("");
+    root.innerHTML = `
+      <div class="section-head"><h2>Body parts</h2></div>
+      <p class="muted" style="margin-top:-.4rem">Tag exercises with body parts. History uses these colors so you can see arm days, leg days and combos at a glance.</p>
+      <div id="parts-error" class="error" role="alert"></div>
+      <div class="rows">${bp.parts.map((p) => `
+        <div class="part-row" data-id="${p.id}"><i class="swatch" style="background:${colorVar(p.color)}"></i>
+          <input value="${esc(p.name)}" aria-label="Body part name" data-name>
+          <select aria-label="Color for ${esc(p.name)}" data-color>${colorOptions(p.color)}</select>
+          <button class="small" data-save>Save</button>
+          <button class="small danger" data-remove aria-label="Delete ${esc(p.name)}">Delete</button></div>`).join("")}</div>
+      <div class="part-row"><i class="swatch" style="background:var(--line)"></i>
+        <input id="np-name" placeholder="New body part" aria-label="New body part name">
+        <select id="np-color" aria-label="Color for new body part">${colorOptions(bp.colors.find((c) => !bp.parts.some((p) => p.color === c)) || "blue")}</select>
+        <button class="small primary" id="np-add">Add</button></div>`;
+    const fail = (err) => { document.getElementById("parts-error").textContent = err.message; };
+    const refresh = async () => { await reload(); draw(null); };
+    root.querySelectorAll(".part-row[data-id]").forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector("[data-save]").onclick = () => api("PUT", `/api/body_parts/${id}`, { name: row.querySelector("[data-name]").value, color: row.querySelector("[data-color]").value }).then(refresh, fail);
+      row.querySelector("[data-remove]").onclick = () => {
+        const p = bp.parts.find((x) => x.id == id);
+        const msg = p.exercise_count ? `Remove "${p.name}" from ${plural(p.exercise_count, "exercise")} and delete it? Past history keeps it.` : `Delete "${p.name}"?`;
+        if (confirm(msg)) api("DELETE", `/api/body_parts/${id}`).then(refresh, fail);
+      };
+    });
+    document.getElementById("np-add").onclick = () => {
+      const name = document.getElementById("np-name").value.trim();
+      if (!name) return fail(new Error("Enter a name for the body part."));
+      api("POST", "/api/body_parts", { name, color: document.getElementById("np-color").value }).then(refresh, fail);
+    };
+  };
+  draw(null);
+}
+
+/* ---------------- playlists ---------------- */
+async function viewPlaylists() {
+  const seq = routeSeq;
+  const [playlists, exercises] = await Promise.all([api("GET", "/api/playlists"), api("GET", "/api/exercises")]);
+  if (seq !== routeSeq) return;
+  const reopen = () => { if (seq === routeSeq) viewPlaylists(); };
+  const drawList = () => {
+    if (seq !== routeSeq) return;
+    $view.innerHTML = `
+      <h1>Playlists</h1>
+      <p>A playlist runs your exercises back to back with the timer.</p>
+      <div class="actions" style="margin:1rem 0 1.4rem"><button class="primary" id="new">New playlist</button></div>
+      ${playlists.length ? `<div class="rows">${playlists.map((p) => `
+        <div class="item"><div class="body"><div class="title">${esc(p.name)}</div><div class="muted">${playlistMeta(p)}</div>
+          <div class="muted">${p.items.map((i) => esc(i.name)).join(", ") || "No exercises yet"}</div></div>
+          <div class="tools" style="flex-direction:column;align-items:stretch">
+            <a class="btn primary small" href="#/run/${p.id}">Start</a>
+            <button class="small quiet" data-edit="${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>
+            <button class="small danger" data-del="${p.id}" aria-label="Delete ${esc(p.name)}">Delete</button></div></div>`).join("")}</div>`
+        : '<p class="empty">No playlists yet. Create one to run your exercises with the timer.</p>'}`;
+    document.getElementById("new").onclick = () => drawEditor(null);
+    $view.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => drawEditor(playlists.find((p) => p.id == b.dataset.edit))));
+    $view.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+      if (confirm("Delete this playlist? Your exercises are not affected.")) { await api("DELETE", `/api/playlists/${b.dataset.del}`); reopen(); }
+    }));
+  };
+  const drawEditor = (existing) => {
+    let ids = existing ? existing.items.map((i) => i.id) : [];
+    let name = existing ? existing.name : "";
+    const byId = Object.fromEntries(exercises.map((e) => [e.id, e]));
+    const render = () => {
+      if (seq !== routeSeq) return;
+      $view.innerHTML = `
+        <h1>${existing ? "Edit playlist" : "New playlist"}</h1>
+        <div class="field" style="margin-top:1.2rem"><label for="pname">Name</label>
+          <input id="pname" value="${esc(name)}" placeholder="Morning shoulder routine"></div>
+        <h3>Order</h3>
+        ${ids.length ? `<div class="rows">${ids.map((id, i) => `
+          <div class="item"><div class="body"><div class="title">${i + 1}. ${esc(byId[id]?.name)}</div>
+            <div class="muted">${byId[id] ? exSummary(byId[id]) : ""}</div></div>
+            <div class="tools"><button class="small quiet" data-up="${i}" ${i === 0 ? "disabled" : ""} aria-label="Move up">Up</button>
+              <button class="small quiet" data-down="${i}" ${i === ids.length - 1 ? "disabled" : ""} aria-label="Move down">Down</button>
+              <button class="small danger" data-rm="${i}" aria-label="Remove from playlist">Remove</button></div></div>`).join("")}</div>`
+          : '<p class="empty">Nothing here yet. Add an exercise below.</p>'}
+        ${exercises.length ? `<div class="field" style="margin-top:1.2rem"><label for="addsel">Add an exercise</label>
+          <div style="display:flex;gap:.6rem"><select id="addsel">${exercises.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+          <button id="add">Add</button></div></div>`
+          : '<p class="hint">Create exercises first on the Exercises tab.</p>'}
+        <div class="actions"><button class="primary" id="save">Save playlist</button><button class="quiet" id="cancel">Cancel</button></div>`;
+      const q = (sel) => $view.querySelectorAll(sel);
+      const keep = () => { name = document.getElementById("pname").value; };
+      q("[data-up]").forEach((b) => (b.onclick = () => { keep(); const i = +b.dataset.up; [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; render(); }));
+      q("[data-down]").forEach((b) => (b.onclick = () => { keep(); const i = +b.dataset.down; [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; render(); }));
+      q("[data-rm]").forEach((b) => (b.onclick = () => { keep(); ids.splice(+b.dataset.rm, 1); render(); }));
+      document.getElementById("add")?.addEventListener("click", () => { keep(); const v = +document.getElementById("addsel").value; if (v) ids.push(v); render(); });
+      document.getElementById("cancel").onclick = reopen;
+      document.getElementById("save").onclick = async (ev) => {
+        keep();
+        if (!name.trim()) return alert("Give the playlist a name before saving.");
+        const btn = ev.currentTarget;
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const body = { name: name.trim(), exercise_ids: ids };
+        try {
+          if (existing) await api("PUT", `/api/playlists/${existing.id}`, body); else await api("POST", "/api/playlists", body);
+          reopen();
+        } catch (err) { btn.disabled = false; alert(`Couldn't save the playlist: ${err.message}. Check your connection and try again.`); }
+      };
+    };
+    render();
+  };
+  drawList();
+}
+
+/* ---------------- history ---------------- */
+const cellBackground = (parts) => {
+  if (!parts.length) return "var(--ink)";
+  if (parts.length === 1) return colorVar(parts[0].color);
+  const step = 100 / parts.length;
+  return `linear-gradient(135deg, ${parts.map((p, i) => `${colorVar(p.color)} ${(i * step).toFixed(1)}% ${((i + 1) * step).toFixed(1)}%`).join(", ")})`;
+};
+async function viewHistory(selected) {
+  const seq = routeSeq;
+  const [h, bp] = await Promise.all([api("GET", `/api/history?today=${ymd(new Date())}`), api("GET", "/api/body_parts")]);
+  if (seq !== routeSeq) return;
+  const today = parseYmd(h.today);
+  const start = addDays(parseYmd(h.week_start), -25 * 7);
+  const dayKeys = Object.keys(h.days).sort();
+  selected = selected && h.days[selected] ? selected : dayKeys[dayKeys.length - 1];
+  const dayLabel = (k) => { const d = h.days[k]; return `${fmtDate(k)}: ${plural(d.exercises, "exercise")}${d.parts.length ? ", " + list(d.parts.map((p) => p.name)) : ""}`; };
+
+  let cells = "";
+  for (let i = 0; i < 26 * 7; i++) {
+    const d = addDays(start, i), k = ymd(d), v = h.days[k];
+    const cls = `cell ${v ? "has" : ""} ${k === h.today ? "today" : ""} ${k === selected ? "picked" : ""}`;
+    if (d > today) cells += '<div class="cell" style="visibility:hidden"></div>';
+    else if (v) cells += `<button class="${cls}" data-day="${k}" style="background:${cellBackground(v.parts)}" aria-label="${esc(dayLabel(k))}"><span class="n">${v.exercises}</span></button>`;
+    else cells += `<div class="${cls}" title="${fmtDate(k)}"></div>`;
+  }
+  const sm = h.summary;
+  $view.innerHTML = `
+    <h1>History</h1>
+    <div class="stats">
+      <div class="stat"><b>${h.streak}</b><span>days running</span></div>
+      <div class="stat"><b>${h.longest_streak}</b><span>longest run</span></div>
+      <div class="stat"><b>${h.total_days}</b><span>days trained</span></div>
+      <div class="stat"><b>${h.total_sets}</b><span>sets done</span></div>
+    </div>
+    <h3>Last 4 weeks</h3>
+    ${sm.trained_days ? `<div class="mix">
+      ${sm.parts.map((p) => `<div><b>${p.days}</b><span><i class="swatch" style="background:${colorVar(p.color)}"></i>${esc(p.name)} ${p.days === 1 ? "day" : "days"}</span></div>`).join("")}
+      <div><b>${sm.combo_days}</b><span>${sm.combo_days === 1 ? "combo day" : "combo days"}</span></div></div>`
+      : '<p class="empty" style="padding:.6rem 0">No workouts in the last 4 weeks yet.</p>'}
+    <h3>Every day since ${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</h3>
+    <div class="heat-wrap" tabindex="0" role="group" aria-label="Workout calendar, one square per day"><div class="heat">${cells}</div></div>
+    <div class="legend">
+      ${bp.parts.map((p) => `<span class="key"><i style="background:${colorVar(p.color)}"></i>${esc(p.name)}</span>`).join("")}
+      <span class="key">Split square: more than one body part</span><span class="key">Number: exercises that day</span></div>
+    <div id="day-detail"></div>
+    <div class="section-head"><h2>Export</h2></div>
+    <p class="muted" style="margin-top:-.4rem">Download every logged exercise as a spreadsheet file (CSV).</p>
+    <a class="btn" href="/api/export/history.csv" download>Download history CSV</a>`;
+  const hw = $view.querySelector(".heat-wrap");
+  hw.scrollLeft = hw.scrollWidth; // open on the current week
+
+  const showDay = (k) => {
+    const root = document.getElementById("day-detail");
+    if (!k) { root.innerHTML = '<p class="empty">Nothing logged yet. Finish an exercise and it will show up here.</p>'; return; }
+    const d = h.days[k];
+    root.innerHTML = `<div class="section-head"><h2>${fmtDate(k)}</h2><span class="muted">${plural(d.exercises, "exercise")}, ${plural(d.sets, "set")}</span></div>
+      <div class="rows">${d.items.map((r) => `<div class="item"><div class="body"><div class="title">${esc(r.name)}</div>
+        <div class="muted">${plural(r.sets, "set")}${r.playlist ? ", from " + esc(r.playlist) : ""}</div>
+        ${r.parts.length ? `<div class="chips">${r.parts.map((p) => `<span class="chip"><i class="swatch" style="background:${colorVar(p.color)}"></i>${esc(p.name)}</span>`).join("")}</div>` : ""}</div>
+        <div class="tools"><button class="small danger" data-dl="${r.id}" aria-label="Remove ${esc(r.name)} from this day">Remove</button></div></div>`).join("")}</div>`;
+    root.querySelectorAll("[data-dl]").forEach((b) => (b.onclick = async () => {
+      if (confirm("Remove this entry from your history?")) { await api("DELETE", `/api/logs/${b.dataset.dl}`); if (seq === routeSeq) viewHistory(k); }
+    }));
+  };
+  showDay(selected);
+  $view.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => {
+    $view.querySelectorAll(".cell.picked").forEach((c) => c.classList.remove("picked"));
+    b.classList.add("picked");
+    showDay(b.dataset.day);
+  }));
+}
+
+/* ---------------- workout runner ----------------
+   Steps: for each exercise a "next" screen, then its runs. A run is one set (or one side of a set).
+   Timed runs get a REST_SECONDS rest before the next run of the same exercise. */
+let runner = null;
+function buildSteps(items) {
+  const steps = [];
+  items.forEach((ex, exIdx) => {
+    steps.push({ kind: "next", exIdx });
+    const dur = timerSeconds(ex), sets = ex.sets || 1, sides = sidesOf(ex);
+    const runs = [];
+    for (let s = 1; s <= sets; s++) sides.forEach((side) => runs.push({ set: s, sets, side }));
+    runs.forEach((r, i) => {
+      steps.push({ kind: "work", exIdx, dur, reps: holdReps(ex), ...r });
+      if (dur > 0 && i < runs.length - 1) steps.push({ kind: "rest", exIdx, dur: REST_SECONDS, upcoming: runs[i + 1] });
+    });
+  });
+  return steps;
+}
+async function viewRun(id) {
+  const seq = routeSeq;
+  const [playlists, bp] = await Promise.all([api("GET", "/api/playlists"), api("GET", "/api/body_parts")]);
+  if (seq !== routeSeq) return; // never start a workout screen the person already left
+  const p = playlists.find((x) => x.id == id);
+  if (!p || !p.items.length) { $view.innerHTML = '<p class="empty">This playlist is empty or missing. <a href="#/playlists">Go to playlists</a></p>'; return; }
+  const R = (runner = {
+    p, steps: buildSteps(p.items), i: 0, endAt: 0, remMs: 0, paused: false, started: false,
+    runsDone: p.items.map(() => 0), lastBeep: null, rep: 1, timer: null, finished: false, finishing: false,
+    workoutId: uuid(), date: ymd(new Date()),
+  });
+  document.body.classList.add("running");
+  cleanup = () => { clearInterval(R.timer); unlockScreen(); releaseAudio(); runner = null; };
+
+  const cur = () => R.steps[R.i];
+  const remainingSec = () => Math.max(0, Math.ceil((R.paused ? R.remMs : R.endAt - Date.now()) / 1000));
+
+  const workoutRecord = () => ({
+    id: R.workoutId, date: R.date, playlist_name: p.name,
+    entries: p.items
+      .map((e, i) => ({ exercise_id: e.id, sets_done: Math.ceil(R.runsDone[i] / sidesOf(e).length) }))
+      .filter((e) => e.sets_done > 0),
+  });
+  const persist = () => { const w = workoutRecord(); if (w.entries.length) upsertPending(w); };
+  // The tab bar stays hidden while saving: the second tap of a double tap on "Skip exercise" lands where a tab would be.
+  const savingScreen = () => { document.body.classList.add("saving"); $view.innerHTML = '<p class="empty" role="status">Saving your workout...</p>'; };
+
+  const showDone = (early, w, h) => {
+    document.body.classList.remove("saving");
+    const totalSets = w.entries.reduce((a, e) => a + e.sets_done, 0);
+    if (w.entries.length) { beep(660, 150); setTimeout(() => beep(880, 150), 180); setTimeout(() => beep(1100, 300), 360); }
+    $view.innerHTML = `<div class="done-screen">
+      <p class="date-line">${esc(p.name)}</p>
+      <h1>${early ? "Workout saved" : "Workout done"}</h1>
+      <p>${w.entries.length ? `${plural(w.entries.length, "exercise")} and ${plural(totalSets, "set")} logged.` : "You didn't finish any sets, so nothing was logged."}
+        ${h && h.streak ? ` That makes ${plural(h.streak, "day")} running, and ${h.week_days.length} of ${plural(h.weekly_goal, "day")} toward this week's goal.` : ""}</p>
+      <div class="actions"><a class="btn primary" href="#/home">Back to today</a><a class="btn" href="#/history">See history</a></div></div>`;
+  };
+  const showSaveError = (early) => {
+    document.body.classList.remove("saving");
+    $view.innerHTML = `<div class="done-screen"><h1>Couldn't save your workout</h1>
+      <p>Check your connection. Your sets are kept on this phone, so nothing is lost. Try again now, or go back and save it from the Today page later.</p>
+      <div class="actions"><button class="primary" id="retry">Try again</button><a class="btn" href="#/home">Back to today</a></div></div>`;
+    document.getElementById("retry").onclick = (ev) => { ev.currentTarget.disabled = true; savingScreen(); attemptSave(early); };
+  };
+  /* Safe to call again after a failure: the server ignores a workout id it has already saved. */
+  const attemptSave = async (early) => {
+    const w = workoutRecord();
+    try {
+      if (w.entries.length) { upsertPending(w); await postWorkout(w); }
+      removePending(w.id);
+    } catch (_) { if (runner === R) showSaveError(early); return; }
+    let h = null;
+    try { h = await api("GET", `/api/history?today=${ymd(new Date())}`); } catch (_) { /* the summary is optional */ }
+    if (runner === R) showDone(early, w, h); // not if they left the page while it saved
+  };
+  const finish = async (early) => {
+    if (R.finishing) return; // a double tap, or the timer and a button at once
+    R.finishing = R.finished = true;
+    clearInterval(R.timer); unlockScreen(); releaseAudio(); setPhase(null);
+    document.body.classList.remove("running");
+    savingScreen(); // the buttons disappear immediately
+    await attemptSave(early);
+  };
+
+  const go = (n) => {
+    R.i = n;
+    if (R.i >= R.steps.length) return finish(false);
+    const s = cur();
+    R.lastBeep = null; R.paused = false; R.rep = 1;
+    if (s.dur > 0) R.endAt = Date.now() + s.dur * 1000;
+    draw();
+  };
+  const completeStep = () => {
+    const s = cur();
+    if (s.kind === "work") { R.runsDone[s.exIdx]++; persist(); }
+    go(R.i + 1);
+  };
+  const skipExercise = () => {
+    const here = cur().exIdx;
+    const j = R.steps.findIndex((s, idx) => idx > R.i && s.kind === "next" && s.exIdx > here);
+    j === -1 ? finish(false) : go(j);
+  };
+  const tick = () => {
+    if (R.paused || R.finished) return;
+    const s = cur();
+    if (!s || !(s.dur > 0) || s.kind === "next") return;
+    const now = Date.now(), reps = s.kind === "work" ? s.reps || 1 : 1;
+    // Each rep of a hold is its own countdown. Count from the old deadline (no drift), and catch up
+    // if the phone was asleep for a few reps.
+    let crossed = false;
+    while (now >= R.endAt && R.rep < reps) { R.rep++; R.endAt += s.dur * 1000; crossed = true; }
+    if (now >= R.endAt) { endBeep(); return completeStep(); }
+    if (crossed) {
+      beep(660, 120, 0.25); R.lastBeep = null; R.remaining = -1;
+      const rl = document.getElementById("repline");
+      if (rl) rl.textContent = `Rep ${R.rep} of ${reps}`;
+    }
+    const left = remainingSec();
+    if (left !== R.remaining) {
+      R.remaining = left;
+      if (left > 0 && left <= 3 && R.rep === reps && R.lastBeep !== left) { R.lastBeep = left; beep(700, 80, 0.2); }
+      const clock = document.getElementById("clock");
+      if (clock) clock.textContent = fmtClock(left);
+    }
+  };
+  R.tick = tick;
+
+  const segments = () => {
+    const now = cur().exIdx;
+    return `<div class="segs" role="progressbar" aria-valuemin="0" aria-valuemax="${p.items.length}" aria-valuenow="${now}" aria-label="Exercise ${now + 1} of ${p.items.length}">
+      ${p.items.map((_, i) => `<span class="seg ${i < now ? "done" : i === now ? "now" : ""}"></span>`).join("")}</div>`;
+  };
+  const noteHtml = (ex) => (ex.notes ? `<div class="note">${esc(ex.notes)}</div>` : "");
+  const endBtn = '<button id="quit"><span>End workout</span></button>';
+  const bindCommon = () => {
+    document.getElementById("quit")?.addEventListener("click", () => { if (confirm("End the workout now? Sets you've finished will be saved.")) finish(true); });
+    document.getElementById("skipex")?.addEventListener("click", skipExercise);
+  };
+
+  const drawNext = (s) => {
+    const ex = p.items[s.exIdx];
+    setPhase("ready");
+    const first = s.exIdx === 0;
+    const warn = first && !wakeLockAvailable()
+      ? '<p class="hint-line">This page can\'t keep your screen on. Set Auto-Lock to Never while you work out, or open the app over HTTPS.</p>' : "";
+    $view.innerHTML = `<div class="runner">
+      ${segments()}
+      <div style="margin:auto 0">
+        <p class="date-line" style="color:inherit;opacity:.7">${first ? esc(p.name) + ". " : ""}Next, exercise ${s.exIdx + 1} of ${p.items.length}</p>
+        <h1>${esc(ex.name)}</h1>
+        <p class="facts">${esc(exSummary(ex))}</p>
+        ${ex.notes ? `<div class="note">${esc(ex.notes)}</div>` : ""}
+        ${partChips(ex.parts, bp.parts).replace(/class="chip"/g, 'class="chip" style="color:inherit;opacity:.85"')}
+        ${warn}
+      </div>
+      <div class="controls"><button class="solid wide" id="go"><span>Start</span></button>
+        <button id="skipex"><span>Skip exercise</span></button>
+        ${first ? '<a class="btn" href="#/home"><span>Not now</span></a>' : endBtn}</div></div>`;
+    document.getElementById("go").onclick = () => {
+      if (!R.started) { R.started = true; R.date = ymd(new Date()); unlockAudio(); lockScreen(); R.timer = setInterval(tick, 250); }
+      else resumeAudio();
+      go(R.i + 1);
+    };
+    bindCommon();
+  };
+
+  const drawWork = (s) => {
+    const ex = p.items[s.exIdx], k = kindOf(ex);
+    setPhase("work");
+    const phase = s.sets > 1 ? `Set ${s.set} of ${s.sets}` : "Go";
+    const facts = [(k === "duration" || (k === "hold" && s.reps <= 1)) && ex.reps != null ? `${repsText(ex)} reps` : "", weightText(ex)].filter(Boolean).join(", ");
+    let centre, primary;
+    if (s.dur > 0) {
+      R.remaining = remainingSec();
+      centre = `<div class="clock" id="clock">${fmtClock(R.remaining)}</div>`;
+      primary = `<button class="wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>`;
+    } else if (k === "reps") {
+      centre = `<div class="target">${repsText(ex)}<small>${ex.reps === 1 && !ex.reps_max ? "rep" : "reps"}${weightText(ex) ? ", " + weightText(ex) : ""}</small></div>`;
+      primary = '<button class="solid wide" id="done"><span>Done with set</span></button>';
+    } else {
+      centre = '<div style="margin:auto 0"></div>';
+      primary = '<button class="solid wide" id="done"><span>Done</span></button>';
+    }
+    $view.innerHTML = `<div class="runner">
+      ${segments()}
+      <div class="phase">${phase}</div>
+      <div class="name">${esc(ex.name)}</div>
+      ${s.side ? `<div class="side">${s.side}</div>` : ""}
+      ${s.reps > 1 ? `<div class="repline" id="repline">Rep ${R.rep} of ${s.reps}</div>` : ""}
+      ${centre}
+      ${facts && k !== "reps" ? `<p class="facts">${esc(facts)}</p>` : ""}
+      ${noteHtml(ex)}
+      <div class="controls">${primary}<button id="skipex"><span>Skip exercise</span></button>${endBtn}</div></div>`;
+    document.getElementById("done")?.addEventListener("click", completeStep);
+    document.getElementById("pause")?.addEventListener("click", togglePause);
+    bindCommon();
+  };
+
+  const drawRest = (s) => {
+    const ex = p.items[s.exIdx], u = s.upcoming;
+    setPhase("rest");
+    R.remaining = remainingSec();
+    const switching = u.side === "Right side"; // left just finished, same set
+    const upText = `${u.side ? u.side + ", " : ""}${u.sets > 1 ? `set ${u.set} of ${u.sets}` : "next"}`;
+    $view.innerHTML = `<div class="runner">
+      ${segments()}
+      <div class="phase">Rest</div>
+      <div class="name">${switching ? "Switch sides" : "Catch your breath"}</div>
+      <div class="clock" id="clock">${fmtClock(R.remaining)}</div>
+      <p class="facts">Up next: ${esc(ex.name)}, ${esc(upText)}</p>
+      <div class="controls"><button class="wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>
+        <button id="skiprest"><span>Skip rest</span></button><button id="skipex"><span>Skip exercise</span></button>
+        <button class="wide" id="quit"><span>End workout</span></button></div></div>`;
+    document.getElementById("pause").onclick = togglePause;
+    document.getElementById("skiprest").onclick = completeStep;
+    bindCommon();
+  };
+
+  const togglePause = () => {
+    if (R.paused) { R.endAt = Date.now() + R.remMs; R.paused = false; }
+    else { R.remMs = Math.max(0, R.endAt - Date.now()); R.paused = true; }
+    draw();
+    document.body.classList.toggle("phase-paused", R.paused);
+  };
+
+  const draw = () => {
+    if (R.finished) return;
+    const s = cur();
+    if (s.kind === "next") return drawNext(s);
+    if (s.kind === "rest") return drawRest(s);
+    return drawWork(s);
+  };
+  draw();
+}

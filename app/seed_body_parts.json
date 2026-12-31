@@ -1,0 +1,27 @@
+{
+  "parts": [
+    {"name": "Arms", "color": "blue"},
+    {"name": "Legs", "color": "red"},
+    {"name": "Other", "color": "yellow"}
+  ],
+  "exercise_parts": {
+    "Sit to stand": ["Legs"],
+    "Glute bridge": ["Legs"],
+    "Clamshell": ["Legs"],
+    "Side-lying leg raise": ["Legs"],
+    "Calf raise": ["Legs"],
+    "Calf stretch at wall": ["Legs"],
+    "Lying hamstring stretch": ["Legs"],
+    "Standing quad stretch": ["Legs"],
+    "Single knee to chest": ["Legs"],
+    "Bird dog": ["Other"],
+    "Knee rolls": ["Other"],
+    "Cat-cow": ["Other"],
+    "Shoulder blade squeeze": ["Arms"],
+    "Band row": ["Arms"],
+    "Wall push-up": ["Arms"],
+    "Cross-body shoulder stretch": ["Arms"],
+    "Doorway chest stretch": ["Arms"],
+    "Easy walk": ["Legs"]
+  }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=PT Tracker (Flask via gunicorn)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/pt-tracker/app
+Environment=PT_DB=/var/lib/pt-tracker/pt.db
+# Data lives in /var/lib/pt-tracker (owned by a throwaway service user); the code in /opt/pt-tracker is read-only to it. (The whole repo is copied there, so the app is in /opt/pt-tracker/app.)
+StateDirectory=pt-tracker
+DynamicUser=yes
+# --preload: set up the database once in the master process, not in both workers at the same moment.
+# gthread: a browser holding an idle connection can't tie up a worker.
+ExecStart=/usr/bin/gunicorn --preload --workers 2 --worker-class gthread --threads 4 --bind 0.0.0.0:8000 app:app
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+{
+  "parts": [
+    {"name": "Arms", "color": "blue"},
+    {"name": "Legs", "color": "red"},
+    {"name": "Other", "color": "yellow"}
+  ],
+  "exercise_parts": {
+    "Alpha squat": ["Legs"],
+    "Bravo walk": ["Legs"],
+    "Charlie raise": ["Arms"],
+    "Delta press": ["Arms"],
+    "Echo stretch": ["Other"],
+    "Foxtrot lift": ["Legs"],
+    "Golf hold": ["Legs"],
+    "Hotel hold": ["Legs"],
+    "India roll": ["Arms"],
+    "Juliet roll": ["Arms"],
+    "Kilo reach": ["Other"],
+    "Lima curl": ["Arms"],
+    "Mike pose": ["Arms"],
+    "November walk": ["Other"],
+    "Oscar band": ["Arms"],
+    "Papa twist": ["Other"]
+  }
+}

@@ -1,0 +1,18 @@
+[
+  {"name": "Alpha squat", "sets": 2, "reps": 20, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": true, "weight_lbs": null, "notes": ""},
+  {"name": "Bravo walk", "sets": 1, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": 120, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "Charlie raise", "sets": 3, "reps": 12, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Delta press", "sets": 3, "reps": 12, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "Echo stretch", "sets": 3, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": true, "weight_lbs": null, "notes": ""},
+  {"name": "Foxtrot lift", "sets": 4, "reps": 10, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Golf hold", "sets": 6, "reps": null, "reps_max": null, "hold_seconds": 30, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "Hotel hold", "sets": 6, "reps": null, "reps_max": null, "hold_seconds": 30, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "India roll", "sets": 1, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": 60, "per_side": false, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Juliet roll", "sets": 1, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": 60, "per_side": false, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Kilo reach", "sets": null, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "Lima curl", "sets": 4, "reps": 10, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": 5, "notes": ""},
+  {"name": "Mike pose", "sets": 3, "reps": 11, "reps_max": 14, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": ""},
+  {"name": "November walk", "sets": null, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": null, "per_side": false, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Oscar band", "sets": 3, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": 60, "per_side": true, "weight_lbs": null, "notes": "Test note."},
+  {"name": "Papa twist", "sets": 2, "reps": null, "reps_max": null, "hold_seconds": null, "duration_seconds": 60, "per_side": true, "weight_lbs": null, "notes": "Test note."}
+]

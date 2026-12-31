@@ -1,0 +1,106 @@
+# PT Tracker
+
+A small physical therapy exercise tracker that you host yourself, in a Proxmox LXC container. You keep a list of exercises, group them into playlists, and the app walks you through a playlist with a timer. It logs what you did and shows your history by body part.
+
+The point is privacy. Your exercises and history live in one SQLite file in a container you own. There are no accounts, no cloud and no analytics, and the app makes no requests to anything outside the container (the fonts are bundled).
+
+[One or two sentences from the owner on why they made it.]
+
+> **Not medical advice. No login.** PT Tracker only keeps track of exercises. It does not tell you what to do, and the starter exercises are general defaults, not a prescription. Check with your doctor or physical therapist, and stop if something hurts. The app has no login at all, so anyone who can reach it can read, change or restore your data. Keep it on your home network or behind a VPN.
+
+## Using it
+
+It is built for a phone. Open it in the browser, then add it to your home screen and run workouts from there.
+
+The idea is simple. You see your therapist and they give you exercises. You add them on the Exercises page (sets, reps, a hold or a timed set, and whether you do each side). You put them in a playlist. At home you open the playlist and run it.
+
+The runner shows one exercise at a time with a timer. Timed sets and holds count down, there is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. It tries to keep the screen on while you work out (see the HTTPS note below).
+
+The Today page shows your week, a weekly goal you can change, and your streak. Each day you did something gets one mark, coloured by body part, and it looks the same whether you did one exercise or ten. Tap a day to open it in History. You can export your history as a CSV file.
+
+A new install is not empty. It starts with 18 general starter exercises and 3 sample playlists, so you can try the runner straight away. Edit or delete them freely. Where they came from is in [docs/starter-exercises.md](docs/starter-exercises.md).
+
+## Reaching it away from home
+
+At home, the container's address on your network is enough. But if you want to add or change exercises from your phone in the therapist's office, you need a way to reach the container from outside.
+
+I'd use [Tailscale](https://tailscale.com/). Put Tailscale on the container and on your phone, and the app is reachable only by your own devices. Running Tailscale inside an LXC container can need extra setup (the container may need access to the TUN device), so read Tailscale's docs for that before you start.
+
+Tailscale also helps with HTTPS. The screen Wake Lock, which keeps your phone awake during a workout, only works over HTTPS (or localhost). Over plain http the app shows a hint to set Auto-Lock to Never instead. According to Tailscale's docs, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) can route traffic from your other devices to a local service, and it needs HTTPS certificates enabled for your tailnet ([how to enable them](https://tailscale.com/docs/how-to/set-up-https-certificates)). Read that second page before you turn it on: it says enabling HTTPS publishes your machine names on a public certificate ledger, so don't use it if your machine names are sensitive.
+
+What I would not do is put PT Tracker on the open internet. There is no login. If you do it anyway, put something with real authentication in front of it.
+
+## Install
+
+Right now the only tested way is by hand, in a Debian 12 container.
+
+1. Make a Debian LXC container and install the packages: `apt install python3-flask gunicorn`
+2. Copy this repo into `/opt/pt-tracker/`, so the app ends up in `/opt/pt-tracker/app`. A fresh clone or a release download is cleanest. If you copy a working folder instead, leave out `app/data/` and `__pycache__/`, and never copy a local `pt.db` over. Move data with Download backup and Restore instead.
+3. Install the service and start it:
+
+       cp /opt/pt-tracker/deploy/pt-tracker.service /etc/systemd/system/
+       systemctl daemon-reload
+       systemctl enable --now pt-tracker
+
+The app listens on port 8000 on every address the container has, so anything that can reach the container can reach the app. The database is at `/var/lib/pt-tracker/pt.db`, which the unit sets with `PT_DB`. The service runs as a throwaway user (`DynamicUser=yes`), and the code in `/opt/pt-tracker` is read-only to it.
+
+The repo also has a one-line Proxmox installer, `ct/pt-tracker.sh` plus `install/pt-tracker-install.sh`, written in the style of the community-scripts helper scripts. It has not been run on a real Proxmox host yet, so it is not documented here.
+
+## Backup and restore
+
+On the Exercises page, "Download backup file" gives you `pt.db`. "Restore from a backup file" shows what is inside the file and asks before it replaces anything. Bad or damaged files are refused before anything changes.
+
+Every restore first saves your current data to `restore-points/` next to the database (the newest 5, plus anything from the last 30 days, are kept). To undo a restore, open "Earlier versions" under the restore button and tap "Go back to this".
+
+On the Proxmox host, `tools/proxmox/` has two scripts. Both need `PT_CTID`, the container's ID.
+
+- `backup_block.sh` is a block to paste into your own host backup script. That script also has to set `BACKUP_ROOT`, the folder backups go in. The block saves to `$BACKUP_ROOT/pt-tracker/latest/` and keeps a dated copy in `snapshots/` for 90 days. A failed run leaves the previous backup untouched and prints a warning.
+- `restore_from_backup.sh` restores the newest backup, or the file you give it: `PT_CTID=<id> BACKUP_ROOT=<dir> tools/proxmox/restore_from_backup.sh [--yes] [path/to/pt.db]`. `BACKUP_ROOT` is only needed when you don't give a file.
+
+Inside the container there are also `app/backup.py --db <pt.db> --out <dir>` (writes `pt.db` and `history.csv`, safe while the app runs) and `app/restore.py --from pt.db` (shows what is inside, add `--yes` to restore).
+
+To update, copy the new code over `/opt/pt-tracker/` the same way and run `systemctl restart pt-tracker`. Your data is not in that folder. The version number is at the bottom of the Exercises page.
+
+## Settings
+
+Set these as `Environment=` lines in the service file.
+
+| Name | What it does |
+|---|---|
+| `PT_DB` | Path to the database. Default `app/data/pt.db`; the service file sets `/var/lib/pt-tracker/pt.db`. |
+| `PT_ALLOWED_HOSTS` | Writes from a different website are refused. If a reverse proxy changes the `Host` header, list its hostname here, comma separated. |
+| `PT_SEED_DIR` | Folder to load the starter data from on the first start of an empty database. Default is the `app/` folder. |
+
+After the first start your database is the source of truth, so edit exercises in the app, not in the JSON files.
+
+## Development and tests
+
+It is Flask, SQLite and plain HTML, CSS and JavaScript. No build step.
+
+    python -m venv .venv
+    .venv/Scripts/pip install -r requirements-dev.txt    # .venv/bin/pip on Linux and macOS
+    cd app && ../.venv/Scripts/python app.py             # http://127.0.0.1:8000
+
+The tests use a throwaway database and their own server, so they never touch your data. The browser tests need Playwright and Microsoft Edge.
+
+    python tests/e2e.py [screenshot_dir]
+    python tests/e2e_resilience.py
+    python tests/e2e_landing.py
+    python tests/e2e_polish.py
+    python tests/test_backup.py
+    python tests/test_restore.py
+    python tests/test_hardening.py
+    python tests/test_seed.py
+    python tests/test_installer.py
+
+`tools/make_icons.py` regenerates the home-screen icons.
+
+## Built with Claude Code
+
+Most of the code was written by Claude Code, Anthropic's coding assistant, and I directed it. There is a test suite (above), and a separate review agent read through the project. That is not the same as a human security audit, so treat it as a hobby project and read the no-login warning again before you expose it anywhere.
+
+## Licence
+
+[Licence not chosen yet.]
+
+PT Tracker is not affiliated with or endorsed by Proxmox or Tailscale.

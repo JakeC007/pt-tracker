@@ -1,0 +1,4 @@
+# The app runs on Flask 2.2 through 3.x. Tested with Flask 2.2.2 + gunicorn 20.1.0 (Debian 12's own packages, which is
+# what the manual install uses) and with Flask 3.1.3 + gunicorn 27.0.1 (pip, in a venv).
+flask>=2.2,<4
+gunicorn>=20.1

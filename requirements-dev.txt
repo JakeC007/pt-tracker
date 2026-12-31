@@ -1,0 +1,3 @@
+# Everything needed to run the tests in tests/ (they also need Microsoft Edge installed, for the browser tests).
+-r requirements.txt
+playwright>=1.40

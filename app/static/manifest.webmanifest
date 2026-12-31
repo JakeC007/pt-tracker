@@ -1,0 +1,15 @@
+{
+  "name": "PT Tracker",
+  "short_name": "PT",
+  "description": "Physical therapy exercise tracker with a built-in interval timer.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ECEFF0",
+  "theme_color": "#2B58A6",
+  "icons": [
+    {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

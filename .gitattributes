@@ -1,0 +1,12 @@
+# Shell scripts and unit files must keep LF endings even if they are edited on Windows.
+* text=auto
+*.sh      text eol=lf
+*.service text eol=lf
+*.py      text eol=lf
+*.woff2   binary
+*.png     binary
+
+# Not needed in the release archive that the installer downloads.
+/tests    export-ignore
+/docs     export-ignore
+/.github  export-ignore
