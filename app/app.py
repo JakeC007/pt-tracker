@@ -748,7 +748,8 @@ def history():
         for p in parts:
             day["parts"].setdefault(p["name"], p["color"])
         day["items"].append(
-            {"id": r["id"], "name": r["exercise_name"], "sets": r["sets_done"], "playlist": r["playlist_name"], "parts": parts}
+            {"id": r["id"], "exercise_id": r["exercise_id"], "name": r["exercise_name"], "sets": r["sets_done"],
+             "playlist": r["playlist_name"], "parts": parts}
         )
     out_days = {}
     for d, v in per_day.items():

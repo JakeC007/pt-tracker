@@ -41,6 +41,8 @@ try:
         toast = lambda: page.inner_text("#toast")
 
         def open_page(hash_, wait):
+            # the old page stays on screen until the new one has loaded, and Exercises and Playlists both have a #new: clear it so only the new page can match
+            page.evaluate(f"if (location.hash !== '#/{hash_}') document.getElementById('view').innerHTML = ''")
             page.goto(f"{BASE}/#/{hash_}"); page.wait_for_selector(wait)
         def add_profile(name, password=None, admin=False):
             open_page("profile", "#add-person")

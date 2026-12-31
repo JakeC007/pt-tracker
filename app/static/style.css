@@ -1,16 +1,13 @@
-/* Effort follows the resistance-band ladder: yellow, red, green, blue, black. */
+/* The Handout look: black "toner" on white copy paper, anything you did in blue ballpoint, and each playlist on its own colour of
+   paper. The papers are the --hp-* values further down; the page you are on is --sheet. Body-part colours follow the resistance-band
+   ladder: yellow, red, green, blue, black. */
 :root {
-  --paper: #eceff0;
-  --surface: #f7f8f8;
-  --ink: #12202b;
-  --muted: #55646f;
-  --line: #cfd6da;
-  --track: #dde2e5;
-  --focus: #2b58a6;
-  --on-white: #2b58a6; /* blue that white text stays readable on, in light and dark mode */
+  --paper: var(--hp-white); --surface: var(--hp-white); --ink: var(--hp-ink); --pen: var(--hp-pen);
+  --muted: #4d4d4d; --line: #8c8c8c; --track: #e6e6e2; --desk: #d3d3d0;
+  --focus: var(--hp-pen);
 
   --yellow: #f1c232;
-  --red: #d6402e;
+  --red: #c4311f;
   --green: #2f8f52;
   --blue: #2b58a6;
   --black: #1a1a1c;
@@ -18,14 +15,14 @@
   --c-yellow: var(--yellow); --c-red: var(--red); --c-green: var(--green); --c-blue: var(--blue); --c-black: var(--black);
   --c-orange: #d9731a; --c-purple: #7a4fb0; --c-teal: #1b8484; --c-pink: #c2467f;
 
-  --display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  --display: var(--slab);
   --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --radius: 6px;
+  --hand: "Segoe Print", "Bradley Hand", "Noteworthy", "Comic Sans MS", cursive;
+  --radius: 4px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #0f171d; --surface: #16212a; --ink: #e9eef1; --muted: #92a3ae;
-    --line: #2a3a46; --track: #202e38; --focus: #7fa8ee;
+    --muted: #b9b8b2; --line: #7d7c78; --track: #2e2e31; --desk: #000;
     --yellow: #f4c94a; --red: #ef5e4c; --green: #46b36d; --blue: #5b8ae0; --black: #c9d2d8;
     --c-orange: #f0913d; --c-purple: #a98adb; --c-teal: #3fb5b5; --c-pink: #e47aa8;
   }
@@ -34,59 +31,64 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
-  margin: 0; background: var(--paper); color: var(--ink);
+  --sheet: var(--paper);
+  margin: 0; background: var(--sheet); color: var(--ink);
   font: 400 1.0625rem/1.5 var(--body);
-  padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  transition: background-color .25s;
 }
+/* a playlist's paper (the workout screen and Today use it) */
+[data-paper="pink"] { --sheet: var(--hp-pink); }
+[data-paper="green"] { --sheet: var(--hp-green); }
+[data-paper="blue"] { --sheet: var(--hp-blue); }
 body.running { padding-bottom: 0; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 main { max-width: 36rem; margin: 0 auto; padding: 1.5rem 1.25rem 2rem; }
-h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.05; margin: 0; letter-spacing: 0.005em; }
-h1 { font-size: clamp(2.6rem, 11vw, 3.6rem); }
-h2 { font-size: 1.9rem; margin-bottom: 1rem; }
-h3 { font-size: 1.35rem; font-weight: 600; margin: 1.6rem 0 .4rem; }
+h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.1; margin: 0; letter-spacing: -.01em; overflow-wrap: break-word; }
+h1 { font-size: clamp(2.1rem, 9.5vw, 2.6rem); }
+h2 { font-size: 1.55rem; margin-bottom: 1rem; }
+h3 { font-size: 1.2rem; margin: 1.6rem 0 .4rem; }
 p { margin: .5rem 0; max-width: 34em; }
-a { color: var(--blue); text-underline-offset: 3px; }
+a { color: var(--pen); text-underline-offset: 3px; }
 .muted { color: var(--muted); font-size: .95rem; }
 .date-line { color: var(--muted); margin: 0 0 .35rem; }
 
-/* ---------- navigation ---------- */
+/* ---------- navigation: section tabs on the desk; the one you are on is the sheet itself ---------- */
 #nav {
-  position: fixed; inset: auto 0 0 0; z-index: 10; display: flex;
-  background: var(--surface); border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom);
+  position: fixed; inset: auto 0 0 0; z-index: 10; display: flex; gap: .4rem; background: var(--desk); border-top: 2.5px solid var(--ink);
+  padding: 0 max(.6rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(.6rem, env(safe-area-inset-left));
 }
 body.running #nav, body.saving #nav, body.picking #nav { display: none; }
 #nav a {
-  flex: 1; text-align: center; padding: .95rem .25rem .8rem; color: var(--muted); text-decoration: none;
-  font-family: var(--display); font-weight: 600; font-size: 1.15rem; letter-spacing: .02em;
-  border-top: 4px solid transparent; margin-top: -1px;
+  flex: 1; min-width: 0; display: grid; place-items: center; height: 3.9rem; padding: 0 .1rem; color: var(--ink); text-decoration: none;
+  font-weight: 700; font-size: .95rem; overflow-wrap: anywhere; text-align: center; line-height: 1.1;
 }
-#nav a.active { color: var(--ink); border-top-color: var(--blue); }
+#nav a.active { background: var(--sheet); border: 2.5px solid var(--ink); border-top: 0; border-radius: 0 0 8px 8px; height: 3.65rem; margin-top: -2.5px; }
 
 /* ---------- controls ---------- */
 button, .btn {
   font: 700 1rem/1 var(--body); color: var(--ink); background: transparent;
-  border: 2px solid var(--ink); border-radius: var(--radius);
-  padding: .8rem 1.1rem; min-height: 2.9rem; cursor: pointer; text-decoration: none;
+  border: 2.5px solid var(--ink); border-radius: var(--radius);
+  padding: .8rem 1.1rem; min-height: 3rem; cursor: pointer; text-decoration: none;
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
 }
-button:hover:not(:disabled), .btn:hover { background: var(--ink); color: var(--paper); }
+/* hover only where there is a mouse: on a phone a tapped button would stay inverted */
+@media (hover: hover) { button:hover:not(:disabled), .btn:hover { background: var(--ink); color: var(--sheet); } }
 button:disabled { opacity: .35; cursor: default; }
-button.primary, .btn.primary { background: var(--on-white); border-color: var(--on-white); color: #fff; }
-button.primary:hover, .btn.primary:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+button.primary, .btn.primary, .btn.solid { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+@media (hover: hover) { button.primary:hover, .btn.primary:hover, .btn.solid:hover { background: var(--ink); color: var(--sheet); opacity: .8; } }
 button.quiet { border-color: var(--line); font-weight: 400; }
 button.danger { color: var(--red); border-color: var(--line); }
-button.danger:hover { background: var(--red); border-color: var(--red); color: #fff; }
+@media (hover: hover) { button.danger:hover { background: var(--red); border-color: var(--red); color: #fff; } }
 button.small, .btn.small { min-height: 2.75rem; padding: .45rem .8rem; font-size: .92rem; }
 /* padded so the tap area reaches 44px even though it reads as an inline link */
-.link-btn { background: none; border: 0; padding: .7rem .4rem; margin: -.7rem -.4rem; min-height: 0; color: var(--blue); font: inherit; font-weight: 400;
+.link-btn { background: none; border: 0; padding: .7rem .4rem; margin: -.7rem -.4rem; min-height: 0; color: var(--pen); font: inherit; font-weight: 400;
   text-decoration: underline; text-underline-offset: 3px; display: inline; }
 .link-btn:hover { background: none; color: var(--ink); }
 
 input, textarea, select {
-  font: inherit; width: 100%; padding: .65rem .7rem; min-height: 2.9rem; color: var(--ink);
+  font: inherit; width: 100%; padding: .65rem .7rem; min-height: 2.9rem; color: var(--pen); /* what you type is in pen */
   background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius);
 }
 input:focus, textarea:focus, select:focus { border-color: var(--focus); outline: none; }
@@ -103,26 +105,56 @@ label { display: block; font-weight: 700; font-size: .92rem; margin-bottom: .25r
 .item .body { flex: 1; min-width: 0; }
 .item .title { font-weight: 700; }
 .item .tools { display: flex; gap: .4rem; flex-shrink: 0; }
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem; margin: 0 0 1.6rem; }
+.panel { background: var(--surface); border: 2.5px solid var(--ink); border-radius: 2px; padding: 1.1rem; margin: 0 0 1.6rem; }
 .empty { padding: 1.4rem 0; color: var(--muted); }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; margin: 2rem 0 .6rem; gap: 1rem; }
 .section-head h2 { margin: 0; }
 
-/* ---------- this week: one mark per day, the same for one exercise or ten ---------- */
-.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: .3rem; margin: 1.4rem 0 .5rem; }
-.day { display: flex; flex-direction: column; align-items: center; gap: .35rem; font-family: var(--display);
-  font-weight: 600; font-size: 1.1rem; color: var(--muted); }
-.day.today { color: var(--ink); }
-.dot { width: 100%; max-width: 3.4rem; aspect-ratio: 1; border-radius: 50%; background: var(--track);
-  display: grid; place-items: center; padding: 0; border: 0; text-decoration: none; }
-.dot.future { background: transparent; border: 2px solid var(--track); }
-.dot.pending { background: var(--surface); border: 3px solid var(--ink); }
-a.dot.done:hover { filter: brightness(1.08); }
-.day.today .dot.done { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
-.dot .tick { width: 1.55rem; height: 1.55rem; border-radius: 50%; background: var(--surface); color: var(--ink); display: grid; place-items: center; }
-.dot .tick svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+/* ---------- Today: the sheet, the week, and what is on it ---------- */
+.date-line { color: var(--muted); margin: 0 0 .35rem; }
+.sheet-head { margin-top: .6rem; }
+.sheet-meta { margin: .3rem 0 1.1rem; }
+.btn.block { width: 100%; min-height: 3.5rem; font-size: 1.1rem; }
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .3rem; margin: 1.6rem 0 .6rem; padding: 0; list-style: none; }
+.day { display: flex; flex-direction: column; align-items: center; gap: .3rem; font-weight: 700; }
+.day.today > span.letter { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 3px; }
+.dot { width: 100%; max-width: 2.75rem; aspect-ratio: 1; border: 2.5px solid var(--ink); border-radius: 2px; display: grid; place-items: center; padding: 0; text-decoration: none; color: var(--ink); }
+.day.today .dot { border-width: 5px; }
+.dot.future { border-color: var(--line); border-width: 2px; }
+.dot .tick { width: 1.9rem; height: 1.9rem; display: block; }
+.dot .tick, .box .tick { overflow: visible; fill: none; stroke: var(--pen); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
+a.dot.done:hover { background: none; }
 .today-line { margin: .3rem 0 0; font-weight: 700; }
+.streak { margin: .2rem 0 0; }
 .goal { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.goal.muted { color: var(--muted); }
+
+/* the cells of the sheet: a ruled grid, every exercise with a box to tick without starting the timer */
+.cells { display: grid; grid-template-columns: 1fr 1fr; border: 2.5px solid var(--ink); margin: 1.6rem 0 0; padding: 0; list-style: none; }
+.cells li { border-top: 1.5px solid var(--ink); margin-top: -1.5px; min-width: 0; }
+.cells li:nth-child(odd) { border-right: 1.5px solid var(--ink); }
+.cells label { display: flex; flex-direction: column; height: 100%; padding: .55rem .65rem .35rem; cursor: pointer; position: relative; margin: 0; font-weight: 400; font-size: 1rem; }
+.cells b { font-size: 1.1rem; line-height: 1.2; margin-top: .1rem; overflow-wrap: anywhere; }
+.cells .dose { font-size: .95rem; line-height: 1.3; margin: .2rem 0 .6rem; overflow-wrap: anywhere; }
+.cells input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; cursor: pointer; }
+.cells input:focus-visible ~ .done { outline: 3px solid var(--focus); outline-offset: 3px; }
+.cells .done { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-top: auto; min-height: 2.9rem; font-weight: 700; }
+.cells .done .tick { visibility: hidden; }
+.cells input:checked ~ .done .tick { visibility: visible; }
+.cells input:disabled ~ .done { opacity: .5; }
+.box { flex: none; width: 2.1rem; height: 2.1rem; border: 2.5px solid var(--ink); border-radius: 2px; display: grid; place-items: center; }
+.box .tick { width: 1.8rem; height: 1.8rem; }
+.sheet-empty { border: 2.5px solid var(--ink); padding: 1rem; margin: 1.6rem 0 0; }
+
+/* the other playlists, each on its own paper, full width */
+.others { margin: 2.2rem -1.25rem 0; }
+.others h2 { padding: 0 1.25rem; margin-bottom: .7rem; }
+.strip { display: flex; align-items: center; gap: .9rem; padding: .9rem 1.25rem; border-top: 2.5px solid var(--ink); background: var(--sheet); min-height: 4.6rem; }
+.strip:last-child { border-bottom: 2.5px solid var(--ink); }
+.strip .name { flex: 1; min-width: 0; }
+.strip b { display: block; font: 700 1.2rem/1.15 var(--slab); overflow-wrap: anywhere; }
+.strip .use { flex: none; }
+.strip .link-btn { padding: .7rem .4rem; }
 
 /* ---------- history ---------- */
 .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0; margin: 1.2rem 0 0; border-top: 2px solid var(--ink); }
@@ -131,27 +163,42 @@ a.dot.done:hover { filter: brightness(1.08); }
 .stat:nth-child(even) { padding-left: 1rem; }
 .stat b { display: block; font: 700 3rem/1 var(--display); }
 .stat span { color: var(--muted); font-size: .95rem; }
-.heat-wrap { overflow-x: auto; padding: .3rem 0 .8rem; }
-.heat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 32px); gap: 4px; width: max-content; }
-.cell { width: 32px; height: 32px; border-radius: 8px; background: var(--track); border: 0; padding: 0; min-height: 0;
-  position: relative; display: grid; place-items: center; cursor: pointer; }
-button.cell:hover:not(:disabled) { background: var(--track); color: inherit; }
-.cell.has:hover { filter: brightness(1.08); }
-.cell .n { font: 700 .72rem/1 var(--body); min-width: 1.15rem; height: 1.15rem; padding: 0 .2rem; border-radius: 99px;
-  display: grid; place-items: center; background: var(--surface); color: var(--ink); }
-.cell.today { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
-.cell.picked { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--blue); }
-.legend { display: flex; align-items: center; gap: .4rem .9rem; color: var(--muted); font-size: .9rem; flex-wrap: wrap; }
-.legend span.key { display: inline-flex; align-items: center; gap: .35rem; }
-.legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .swatch { width: 12px; height: 12px; border-radius: 4px; display: inline-block; flex-shrink: 0; }
 .mix { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); border-top: 2px solid var(--ink); margin-top: .5rem; }
 .mix div { padding: .8rem .5rem .8rem 0; border-bottom: 1px solid var(--line); }
 .mix b { display: block; font: 700 2.2rem/1 var(--display); }
 .mix span { color: var(--muted); font-size: .92rem; display: inline-flex; align-items: center; gap: .35rem; }
-.day-detail { border-left: 4px solid var(--ink); padding: .2rem 0 .2rem .9rem; margin: .4rem 0 1rem; }
+.history-actions { display: grid; grid-template-columns: 1fr; gap: .65rem; margin-top: 2rem; }
+.history-actions .btn, .history-actions button { width: 100%; min-height: 3.4rem; }
+button.solid { background: var(--ink); border-color: var(--ink); color: var(--sheet); }
+@media (hover: hover) { button.solid:hover:not(:disabled) { background: var(--ink); color: var(--sheet); opacity: .8; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.print-only { display: none; }
+
+/* one sheet per week: exercises down the side, days across, a pen tick where you did it */
+.weeks { border-top: 2.5px solid var(--ink); }
+details.wk { border-bottom: 1.5px solid var(--ink); }
+details.wk > summary { display: flex; align-items: center; gap: .8rem; min-height: 3.4rem; padding: .6rem 0; cursor: pointer; list-style: none; }
+details.wk > summary::-webkit-details-marker { display: none; }
+.wk-title { font: 700 1.3rem/1.1 var(--slab); flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wk-days { color: var(--muted); }
+details.wk[open] .chev { transform: rotate(-135deg); }
+.wk-body { padding: 0 0 1.2rem; }
+.wk-range { margin: 0 0 .6rem; color: var(--muted); }
+.wk-empty { padding: .4rem 0 .6rem; margin: 0; }
+table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; border: 2.5px solid var(--ink); }
+table.grid th, table.grid td { border: 1.5px solid var(--ink); padding: 0; text-align: center; height: 2.9rem; }
+table.grid thead th, table.grid thead td { height: 3.2rem; }
+table.grid tbody th { text-align: left; padding: .35rem .5rem; font-weight: 700; font-size: .98rem; line-height: 1.2; overflow-wrap: anywhere; width: 32%; }
+table.grid thead td { width: 32%; }
+.daybtn { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; min-height: 3.2rem; padding: 0; border: 0; border-radius: 0; background: none;
+  color: var(--ink); font: 700 .85rem/1.15 var(--body); gap: 0; }
+button.daybtn:hover:not(:disabled) { background: none; color: var(--ink); text-decoration: underline; }
+.daybtn.picked { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 3px; }
+th.blank .daybtn { color: var(--muted); font-weight: 400; }
+table.grid td.on .tick { width: 1.7rem; height: 1.7rem; overflow: visible; fill: none; stroke: var(--pen); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
 .day-group { margin-top: 1.2rem; }
-.day-group > b { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
+.day-group > b { font-family: var(--display); font-size: 1.3rem; font-weight: 700; }
 
 /* ---------- session runner: the Handout look ----------
    The workout screen is a sheet of coloured copy paper. What was printed is black, what you have done is ticked in
@@ -293,7 +340,7 @@ details.ex .body { flex: 1; min-width: 0; }
 details.ex[open] .chev { transform: rotate(-135deg); }
 .ex-more { display: grid; gap: .65rem; padding: 0 0 1.1rem; }
 .ex-more button { min-height: 3.2rem; }
-.ex-more button.solid { background: var(--ink); color: var(--paper); }
+.ex-more button.solid { background: var(--ink); color: var(--sheet); }
 .ex-notes { margin: 0 0 .2rem; }
 .ex-pair { display: grid; grid-template-columns: 1fr 1fr; gap: .65rem; }
 fieldset.kinds { border: 0; padding: 0; margin: 0 0 1.1rem; min-width: 0; }
@@ -333,18 +380,17 @@ fieldset.kinds { border: 0; padding: 0; margin: 0 0 1.1rem; min-width: 0; }
 .part-row input { flex: 1; min-width: 7rem; }
 .part-row select { width: auto; }
 .check-line { display: flex; align-items: center; gap: .6rem; font-weight: 700; margin: .2rem 0 .9rem; }
-.check-line input { width: 1.4rem; height: 1.4rem; min-height: 0; accent-color: var(--blue); }
+.check-line input { width: 1.4rem; height: 1.4rem; min-height: 0; accent-color: var(--pen); }
 .error { color: var(--red); font-weight: 700; margin: .4rem 0; }
 
 /* the runner owns the whole screen: no page padding, so the controls never fall below the fold */
 body.running main { padding: 0; max-width: none; }
-.heat { padding: 4px; }
 
 /* ---------- toast: a failed request nothing else reported ---------- */
 #toast {
   position: fixed; left: 50%; bottom: calc(5.2rem + env(safe-area-inset-bottom)); z-index: 30;
   transform: translate(-50%, .6rem); width: max-content; max-width: min(92vw, 30rem); padding: .8rem 1.1rem;
-  background: var(--ink); color: var(--paper); border-radius: var(--radius); font-weight: 700;
+  background: var(--ink); color: var(--sheet); border-radius: var(--radius); font-weight: 700;
   box-shadow: 0 4px 18px rgba(0, 0, 0, .3); opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -352,7 +398,7 @@ body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
 
 /* ---------- profiles: the picker, who is signed in, and the profile page ---------- */
 .avatar { display: inline-grid; place-items: center; flex-shrink: 0; width: 3.2rem; height: 3.2rem; border-radius: 50%;
-  border: .28rem solid var(--blue); background: var(--surface); color: var(--ink); font: 700 1.6rem/1 var(--display); }
+  border: .28rem solid var(--pen); background: var(--surface); color: var(--ink); font: 700 1.6rem/1 var(--display); }
 .avatar.sm { width: 1.9rem; height: 1.9rem; border-width: .2rem; font-size: 1rem; }
 .avatar.lg { width: 5.2rem; height: 5.2rem; border-width: .38rem; font-size: 2.7rem; }
 .picker { padding-top: 1.5rem; }
@@ -362,12 +408,12 @@ body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
 .tile .tname { font: 700 1.2rem/1.1 var(--display); letter-spacing: .01em; overflow-wrap: anywhere; }
 .tile .lock { display: inline-flex; align-items: center; gap: .3rem; font-size: .85rem; font-weight: 400; }
 .lock svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-#who { max-width: 36rem; margin: 0 auto; padding: .7rem 1.25rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .95rem; }
+#who { max-width: 36rem; margin: 0 auto; padding: max(.7rem, env(safe-area-inset-top)) 1.25rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .95rem; }
 #who[hidden], body.running #who, body.saving #who, body.picking #who { display: none; }
-.who-name { display: inline-flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 700; text-decoration: none; min-height: 2.75rem; min-width: 0; overflow-wrap: anywhere; }
-.who-name .avatar, #who .link-btn { flex: none; }
-#who .link-btn { white-space: nowrap; }
-.who-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.who-name { display: inline-flex; align-items: baseline; gap: .5rem; color: var(--ink); font-weight: 400; text-decoration: none; min-height: 2.75rem; min-width: 0; overflow-wrap: anywhere; }
+.who-name .hand { min-width: 0; overflow-wrap: anywhere; font: 1.35rem/1.3 var(--hand); color: var(--pen); border-bottom: 2px solid var(--ink); padding: 0 .6rem 0 .25rem; }
+#who .link-btn { flex: none; white-space: nowrap; }
+.who-name:hover .hand { border-bottom-color: var(--pen); }
 .who-line { display: flex; align-items: center; gap: 1rem; }
 .who-line h1 { font-size: clamp(2rem, 9vw, 2.8rem); }
 .who-line > div { min-width: 0; }
@@ -379,7 +425,7 @@ body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
 details.person { border-bottom: 1px solid var(--line); }
 details.person summary { display: flex; align-items: center; gap: .7rem; min-height: 3.4rem; padding: .5rem 0; cursor: pointer; list-style: none; }
 details.person summary::-webkit-details-marker { display: none; }
-details.person summary::after { content: "Manage"; margin-left: auto; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+details.person summary::after { content: "Manage"; margin-left: auto; color: var(--pen); text-decoration: underline; text-underline-offset: 3px; }
 details.person[open] summary::after { content: "Close"; }
 .person .pname { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
 details.person summary .avatar, details.person summary .muted, details.person summary::after { flex: none; }
@@ -393,4 +439,17 @@ details.person summary .avatar, details.person summary .muted, details.person su
   .runner .prog { min-height: 2.4rem; }
   .runner button, .runner .btn { min-height: 2.75rem; }
   .runner button.solid.wide { min-height: 3rem; }
+}
+
+/* ---------- printing: the last four weeks, in toner and pen, no controls ---------- */
+@media print {
+  :root, body { --hp-white: #fff; --hp-ink: #000; --hp-pen: #1a3fb0; --paper: #fff; --sheet: #fff; --ink: #000; --pen: #1a3fb0; --muted: #333; --line: #666; }
+  body { background: #fff; color: #000; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #nav, #who, #toast, .no-print, details.wk.later, .wk > summary .chev { display: none !important; }
+  main { max-width: none; padding: 0; }
+  .print-only { display: block; margin: .3rem 0 1rem; }
+  .weeks { border-top: 0; }
+  details.wk { break-inside: avoid; border: 0; margin-bottom: 1.2rem; }
+  details.wk > summary { min-height: 0; padding: 0; }
+  .section-head { display: none; }
 }

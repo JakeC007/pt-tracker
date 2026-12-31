@@ -179,7 +179,7 @@ function drawWho() {
   const el = document.getElementById("who");
   if (!profile || !(multi() || profile.has_password)) { el.hidden = true; el.innerHTML = ""; return; }
   el.hidden = false;
-  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Your profile: ${esc(profile.name)}">${avatar(profile, "sm")}${esc(profile.name)}</a>
+  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Your profile: ${esc(profile.name)}">Name <span class="hand">${esc(profile.name)}</span></a>
     <button class="link-btn" id="who-switch">${multi() ? "Switch profile" : "Sign out"}</button>`;
   document.getElementById("who-switch").onclick = () => (multi() ? showPicker() : signOut());
 }
@@ -288,6 +288,7 @@ function route() {
   setPhase(null);
   const hash = location.hash.replace(/^#/, "") || "/home";
   const [, page, arg] = hash.split("/");
+  if (page !== "home" && page !== "run" && hash !== "/") delete document.body.dataset.paper; // Today and the workout screen set their own, so keep it for them (no flash of white)
   document.querySelectorAll("#nav a").forEach((a) => {
     const on = a.getAttribute("href") === "#/" + page;
     a.classList.toggle("active", on);
@@ -327,31 +328,47 @@ function subline(h) {
   if (h.done_today) return h.streak > 1 ? "You've logged today. See you tomorrow." : "You've logged today. Come back tomorrow to start a streak.";
   if (h.streak > 0) return `Best run is ${plural(h.longest_streak, "day")}. Log one exercise today to keep this one alive.`;
   if (h.total_days) return "Log one exercise today to start a new run.";
-  return "Pick a playlist below. The timer walks you through every set.";
+  return "Start with the timer and it walks you through every set.";
 }
+/* The playlist Today leads with: one you picked with "Use this" (until the page is reloaded), otherwise the one you ran last. */
+let sheetChoice = null;
+let focusTick = null; // after a box is ticked the page redraws; this puts the cursor back on it
 async function viewHome() {
   const seq = routeSeq;
   const [h, playlists] = await Promise.all([api("GET", `/api/history?today=${ymd(new Date())}`), api("GET", "/api/playlists")]);
   if (seq !== routeSeq) return;
   const ws = parseYmd(h.week_start);
   const letters = "SMTWTFS";
-  /* One mark per day. Showing up is what counts, so a day with one exercise looks the same as a day with ten:
-     a check on the day's body-part colour (split for combos, as in History). Tap one to see that day. */
-  const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  /* The playlist you logged most recently, if it still exists (history keeps the playlist's name). */
+  const lastRun = () => {
+    for (const k of Object.keys(h.days).sort().reverse()) {
+      const items = h.days[k].items;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const found = items[i].playlist && playlists.find((q) => q.name === items[i].playlist);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  const sheet = playlists.find((q) => q.id === sheetChoice) || lastRun() || playlists[0] || null;
+  if (sheet) document.body.dataset.paper = paperOf(sheet); else delete document.body.dataset.paper;
+  const doneToday = h.days[h.today]?.items || [];
+  /* One box per day. Showing up is what counts, so a day with one exercise gets the same tick as a day with ten.
+     Tap a ticked day to see it in History. */
   const week = Array.from({ length: 7 }, (_, i) => {
     const d = ymd(addDays(ws, i)), v = h.days[d], isToday = d === h.today, future = d > h.today;
     let mark;
     if (v) {
       const label = `${fmtDate(d)}: ${plural(v.exercises, "exercise")}${v.parts.length ? ", " + list(v.parts.map((p) => p.name)) : ""}`;
-      mark = `<a class="dot done" href="#/history/${d}" style="background:${cellBackground(v.parts)}" aria-label="${esc(label)}"><span class="tick">${CHECK}</span></a>`;
+      mark = `<a class="dot done" href="#/history/${d}" aria-label="${esc(label)}">${tickSvg(i)}</a>`;
     } else if (isToday) {
       mark = '<div class="dot pending" role="img" aria-label="Today: nothing logged yet"></div>';
     } else {
       mark = `<div class="dot ${future ? "future" : ""}" role="img" aria-label="${esc(fmtDate(d))}: ${future ? "not yet" : "no workout"}"></div>`;
     }
-    return `<div class="day ${isToday ? "today" : ""}">${mark}${letters[i]}</div>`;
+    return `<li class="day ${isToday ? "today" : ""}"><span class="letter" aria-hidden="true">${letters[i]}</span>${mark}</li>`;
   }).join("");
-  const todayNames = [...new Set((h.days[h.today]?.items || []).map((r) => r.name))];
+  const todayNames = [...new Set(doneToday.map((r) => r.name))];
   const shown = todayNames.slice(0, 4), more = todayNames.length - shown.length;
   const todayLine = todayNames.length ? `<p class="today-line">Today: ${esc(list(more ? [...shown, `${more} more`] : shown))}</p>` : "";
   const daysDone = h.week_days.length, goalMet = daysDone >= h.weekly_goal;
@@ -359,6 +376,13 @@ async function viewHome() {
   const NOTICE_KEY = "pt-notice-seen";
   let noticeSeen = false;
   try { noticeSeen = localStorage.getItem(NOTICE_KEY) === "1"; } catch (_) { /* storage blocked: just show it each time */ }
+  const cells = sheet && sheet.items.length ? `<ol class="cells" aria-label="${esc(sheet.name)}, tick what you have done today">${sheet.items.map((x, i) => {
+      const done = doneToday.some((r) => r.exercise_id === x.id);
+      return `<li><label><b>${i + 1}. ${esc(x.name)}</b><span class="dose">${esc(exSummary(x))}</span>
+        <input type="checkbox" data-tick="${x.id}" ${done ? "checked" : ""} aria-label="${esc(x.name)}, done today">
+        <span class="done">Done today<span class="box">${tickSvg(i)}</span></span></label></li>`;
+    }).join("")}</ol>` : sheet ? `<p class="sheet-empty">This playlist has no exercises yet. <a href="#/playlists">Add some</a>.</p>` : "";
+  const others = playlists.filter((q) => !sheet || q.id !== sheet.id);
   $view.innerHTML = `
     ${noticeSeen ? "" : `<div class="panel" id="notice" role="note"><b>Before you start</b>
       <p>PT Tracker only keeps track of your exercises. It is not medical advice. Check with your doctor or physical therapist before starting any exercise program, and stop if something hurts.</p>
@@ -369,21 +393,42 @@ async function viewHome() {
       <div class="actions" style="margin-top:.6rem"><button class="primary small" data-save-pending>Save it now</button><button class="small quiet" data-drop-pending>Discard</button></div>
       <p class="error" data-pending-msg role="alert"></p></div>`).join("")}
     <p class="date-line">${fmtDate(h.today)}</p>
-    <h1>${headline(h)}</h1>
-    <p>${esc(subline(h))}</p>
+    <h1 class="sheet-head">${sheet ? esc(sheet.name) : "Today"}</h1>
+    ${sheet ? `<p class="sheet-meta">${playlistMeta(sheet)}</p>
+      <a class="btn solid block" href="#/run/${sheet.id}" ${sheet.items.length ? "" : 'aria-disabled="true" style="pointer-events:none;opacity:.35"'}>Start with the timer</a>` : ""}
+    <ol class="week" aria-label="This week">${week}</ol>
+    <p class="streak"><b>${headline(h)}.</b> ${esc(subline(h))}</p>
     ${todayLine}
-    <div class="week">${week}</div>
     <div class="goal muted"><span>${goalMet ? `Goal met: ${daysDone} of ${plural(h.weekly_goal, "day")} this week. Anything more is a bonus.` : `${daysDone} of ${plural(h.weekly_goal, "day")} this week`}</span>
       <button class="link-btn" id="goal">Change weekly goal</button></div>
-    <div class="section-head"><h2>Start a workout</h2></div>
-    ${playlists.length ? `<div class="rows">${playlists.map((p) => `
-      <div class="item"><div class="body"><div class="title">${esc(p.name)}</div><div class="muted">${playlistMeta(p)}</div></div>
-        <div class="tools"><a class="btn primary" href="#/run/${p.id}" ${p.items.length ? "" : 'aria-disabled="true" style="pointer-events:none;opacity:.35"'}>Start</a></div></div>`).join("")}</div>`
-      : `<p class="empty">You have no playlists yet. <a href="#/playlists">Build your first playlist</a> from your exercises.</p>`}`;
+    ${cells}
+    ${sheet ? "" : `<p class="empty">You have no playlists yet. <a href="#/playlists">Build your first playlist</a> from your exercises.</p>`}
+    ${others.length ? `<section class="others"><h2>Your other playlists</h2>${others.map((q) => `
+      <div class="strip" data-paper="${paperOf(q)}"><div class="name"><b>${esc(q.name)}</b><span class="muted">${playlistMeta(q)}</span></div>
+        <button class="link-btn" data-use="${q.id}" aria-label="Use ${esc(q.name)} on this page">Use this</button></div>`).join("")}</section>` : ""}`;
+  if (focusTick != null) { $view.querySelector(`[data-tick="${focusTick}"]`)?.focus(); focusTick = null; }
   document.getElementById("notice-ok")?.addEventListener("click", () => {
     try { localStorage.setItem(NOTICE_KEY, "1"); } catch (_) { /* storage blocked */ }
     document.getElementById("notice")?.remove();
   });
+  $view.querySelectorAll("[data-use]").forEach((b) => (b.onclick = () => { sheetChoice = Number(b.dataset.use); viewHome(); window.scrollTo(0, 0); }));
+  /* Ticking a box logs that exercise for today, like the Log button on the Exercises page; unticking takes today's entries for it back out. */
+  $view.querySelectorAll("[data-tick]").forEach((box) => box.addEventListener("change", async () => {
+    const x = sheet.items.find((i) => i.id === Number(box.dataset.tick));
+    if (!x || box.disabled) return;
+    box.disabled = true; // before the request, so a double tap can't log it twice
+    try {
+      if (box.checked) {
+        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), profile_id: profile.id, playlist_name: sheet.name,
+          entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
+        if (r.logged === 0) toast("That exercise isn't available to you any more, so nothing was logged.");
+      } else {
+        for (const r of doneToday.filter((q) => q.exercise_id === x.id)) await api("DELETE", `/api/logs/${r.id}`);
+      }
+    } catch (err) { if (err.needsLogin) return; toast(explain(err)); }
+    focusTick = x.id;
+    if (seq === routeSeq) viewHome(); // fresh numbers for the week, the streak and the boxes
+  }));
   $view.querySelectorAll("[data-pending]").forEach((box) => {
     const w = unsaved.find((x) => x.id === box.dataset.pending);
     box.querySelector("[data-save-pending]").onclick = async (ev) => {
@@ -760,59 +805,85 @@ async function viewPlaylists() {
 }
 
 /* ---------------- history ---------------- */
-const cellBackground = (parts) => {
-  if (!parts.length) return "var(--ink)";
-  if (parts.length === 1) return colorVar(parts[0].color);
-  const step = 100 / parts.length;
-  return `linear-gradient(135deg, ${parts.map((p, i) => `${colorVar(p.color)} ${(i * step).toFixed(1)}% ${((i + 1) * step).toFixed(1)}%`).join(", ")})`;
-};
+const MAX_WEEKS = 52; // older weeks are in the CSV
 async function viewHistory(selected) {
   const seq = routeSeq;
   const [h, bp] = await Promise.all([api("GET", `/api/history?today=${ymd(new Date())}`), api("GET", "/api/body_parts")]);
   if (seq !== routeSeq) return;
-  const today = parseYmd(h.today);
-  const start = addDays(parseYmd(h.week_start), -25 * 7);
+  const ws0 = parseYmd(h.week_start);
   const dayKeys = Object.keys(h.days).sort();
   selected = selected && h.days[selected] ? selected : dayKeys[dayKeys.length - 1];
+  const letters = "SMTWTFS";
+  const short = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const range = (a, z) => `${short(a)} to ${a.getMonth() === z.getMonth() ? z.getDate() : short(z)}`;
   const dayLabel = (k) => { const d = h.days[k]; return `${fmtDate(k)}: ${plural(d.exercises, "exercise")}${d.parts.length ? ", " + list(d.parts.map((p) => p.name)) : ""}`; };
 
-  let cells = "";
-  for (let i = 0; i < 26 * 7; i++) {
-    const d = addDays(start, i), k = ymd(d), v = h.days[k];
-    const cls = `cell ${v ? "has" : ""} ${k === h.today ? "today" : ""} ${k === selected ? "picked" : ""}`;
-    if (d > today) cells += '<div class="cell" style="visibility:hidden"></div>';
-    else if (v) cells += `<button class="${cls}" data-day="${k}" style="background:${cellBackground(v.parts)}" aria-label="${esc(dayLabel(k))}"><span class="n">${v.exercises}</span></button>`;
-    else cells += `<div class="${cls}" title="${fmtDate(k)}"></div>`;
+  /* One sheet per week, newest first: a row for each exercise you did that week and a pen tick under each day you did it. */
+  const first = dayKeys.length ? parseYmd(dayKeys[0]) : ws0;
+  const weeks = [];
+  for (let i = 0; i < MAX_WEEKS; i++) {
+    const start = addDays(ws0, -7 * i);
+    weeks.push(start);
+    if (start <= first) break;
   }
+  const truncated = dayKeys.length && parseYmd(dayKeys[0]) < weeks[weeks.length - 1];
+  const weekTable = (start) => {
+    const keys = Array.from({ length: 7 }, (_, i) => ymd(addDays(start, i)));
+    const rows = new Map();
+    keys.forEach((k, i) => (h.days[k]?.items || []).forEach((r) => { if (!rows.has(r.name)) rows.set(r.name, new Set()); rows.get(r.name).add(i); }));
+    const names = [...rows.keys()].sort((x, y) => x.localeCompare(y));
+    const head = keys.map((k, i) => {
+      const n = parseYmd(k).getDate(), inner = `<span aria-hidden="true">${letters[i]}</span><span>${n}</span>`;
+      return h.days[k]
+        ? `<th scope="col"><button class="daybtn ${k === selected ? "picked" : ""}" data-day="${k}" aria-label="${esc(dayLabel(k))}">${inner}</button></th>`
+        : `<th scope="col" class="blank"><span class="daybtn" aria-label="${esc(fmtDate(k))}">${inner}</span></th>`;
+    }).join("");
+    if (!names.length) return '<p class="muted wk-empty">Nothing logged this week.</p>';
+    return `<table class="grid"><thead><tr><td></td>${head}</tr></thead><tbody>${names.map((nm) => `<tr><th scope="row">${esc(nm)}</th>${keys.map((k, i) =>
+      rows.get(nm).has(i) ? `<td class="on" data-day-cell="${k}">${tickSvg(i)}<span class="sr">done</span></td>` : "<td></td>").join("")}</tr>`).join("")}</tbody></table>`;
+  };
+  const weekBlock = (start, i) => {
+    const end = addDays(start, 6), keys = Array.from({ length: 7 }, (_, j) => ymd(addDays(start, j)));
+    const days = keys.filter((k) => h.days[k]).length;
+    const title = i === 0 ? "This week" : i === 1 ? "Last week" : range(start, end);
+    const open = i < 2 || (selected && keys.includes(selected));
+    return `<details class="wk ${i >= 4 ? "later" : ""}" ${open ? "open" : ""}><summary><span class="wk-title">${title}</span>
+      <span class="wk-days">${days ? plural(days, "day") : i === 0 ? "none yet" : "Rest week"}</span><span class="chev" aria-hidden="true"></span></summary>
+      <div class="wk-body"><p class="wk-range">${range(start, end)}</p>${weekTable(start)}</div></details>`;
+  };
   const sm = h.summary;
+  const name = profile.name;
   $view.innerHTML = `
     <h1>History</h1>
-    <div class="stats">
+    <p class="print-only">Exercise record for ${esc(name)}, printed ${esc(fmtDate(h.today))}. A tick is a day the exercise was done.</p>
+    <div class="stats no-print">
       <div class="stat"><b>${h.streak}</b><span>days running</span></div>
       <div class="stat"><b>${h.longest_streak}</b><span>longest run</span></div>
       <div class="stat"><b>${h.total_days}</b><span>days trained</span></div>
       <div class="stat"><b>${h.total_sets}</b><span>sets done</span></div>
     </div>
+    <div class="no-print">
     <h3>Last 4 weeks</h3>
     ${sm.trained_days ? `<div class="mix">
       ${sm.parts.map((p) => `<div><b>${p.days}</b><span><i class="swatch" style="background:${colorVar(p.color)}"></i>${esc(p.name)} ${p.days === 1 ? "day" : "days"}</span></div>`).join("")}
       <div><b>${sm.combo_days}</b><span>${sm.combo_days === 1 ? "combo day" : "combo days"}</span></div></div>`
-      : '<p class="empty" style="padding:.6rem 0">No workouts in the last 4 weeks yet.</p>'}
-    <h3>Every day since ${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</h3>
-    <div class="heat-wrap" tabindex="0" role="group" aria-label="Workout calendar, one square per day"><div class="heat">${cells}</div></div>
-    <div class="legend">
-      ${bp.parts.map((p) => `<span class="key"><i style="background:${colorVar(p.color)}"></i>${esc(p.name)}</span>`).join("")}
-      <span class="key">Split square: more than one body part</span><span class="key">Number: exercises that day</span></div>
-    <div id="day-detail"></div>
-    <div class="section-head"><h2>Export</h2></div>
-    <p class="muted" style="margin-top:-.4rem">Download every logged exercise as a spreadsheet file (CSV).</p>
-    <a class="btn" href="/api/export/history.csv" download>Download history CSV</a>`;
-  const hw = $view.querySelector(".heat-wrap");
-  hw.scrollLeft = hw.scrollWidth; // open on the current week
+      : '<p class="empty" style="padding:.6rem 0">No workouts in the last 4 weeks yet.</p>'}</div>
+    <div class="section-head"><h2>Week by week</h2></div>
+    ${dayKeys.length ? `<div class="weeks">${weeks.map(weekBlock).join("")}</div>
+      ${truncated ? '<p class="muted no-print">Older weeks are in the CSV download.</p>' : ""}` : '<p class="empty">Nothing logged yet. Finish an exercise and it will show up here.</p>'}
+    <div id="day-detail" class="no-print"></div>
+    <div class="actions no-print history-actions">
+      <button class="solid" id="print">Print for your next visit</button>
+      <a class="btn" href="/api/export/history.csv" download>Download history (CSV)</a></div>`;
+  /* Printing shows the last four weeks. Details that are closed print as nothing, so open those weeks first. */
+  const openForPrint = () => $view.querySelectorAll("details.wk:not(.later)").forEach((d) => { d.open = true; });
+  window.addEventListener("beforeprint", openForPrint);
+  cleanup = () => window.removeEventListener("beforeprint", openForPrint);
+  document.getElementById("print").onclick = () => { openForPrint(); window.print(); };
 
   const showDay = (k) => {
     const root = document.getElementById("day-detail");
-    if (!k) { root.innerHTML = '<p class="empty">Nothing logged yet. Finish an exercise and it will show up here.</p>'; return; }
+    if (!k) { root.innerHTML = ""; return; }
     const d = h.days[k];
     root.innerHTML = `<div class="section-head"><h2>${fmtDate(k)}</h2><span class="muted">${plural(d.exercises, "exercise")}, ${plural(d.sets, "set")}</span></div>
       <div class="rows">${d.items.map((r) => `<div class="item"><div class="body"><div class="title">${esc(r.name)}</div>
@@ -825,7 +896,7 @@ async function viewHistory(selected) {
   };
   showDay(selected);
   $view.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => {
-    $view.querySelectorAll(".cell.picked").forEach((c) => c.classList.remove("picked"));
+    $view.querySelectorAll(".daybtn.picked").forEach((c) => c.classList.remove("picked"));
     b.classList.add("picked");
     showDay(b.dataset.day);
   }));

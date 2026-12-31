@@ -155,7 +155,7 @@ try:
         check(page.inner_text(".unit") == "paused" and page.get_by_role("button", name="Resume", exact=True).count() == 1
               and float(css(page, "#clock", "opacity")) < 1, "paused: the caption says so, the number fades, Pause became Resume")
         tap(page, "Resume")
-        page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week")
+        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#new")
         check(page.evaluate("document.body.dataset.paper === undefined && !document.body.classList.contains('running')"), "leaving the workout takes the paper colour off the page")
         check(css(page, "body", "backgroundColor") != PAPER["light"][pls[1] % 3], "...and the page is back to its own background")
         ctx.close()

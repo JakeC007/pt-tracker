@@ -85,19 +85,21 @@ try:
 
         # ---- one exercise looks exactly like six
         check(dot(1).get_attribute("class").split() == ["dot", "done"] and dot(2).get_attribute("class").split() == ["dot", "done"], "Monday (1 exercise) and Tuesday (5) are both plain 'done' marks")
-        same = css(1, "backgroundColor") == css(2, "backgroundColor") and css(1, "backgroundImage") == css(2, "backgroundImage")
+        same = css(1, "backgroundColor") == css(2, "backgroundColor") and css(1, "borderTopWidth") == css(2, "borderTopWidth")
         b1, b2 = dot(1).bounding_box(), dot(2).bounding_box()
-        check(same and abs(b1["width"] - b2["width"]) < .5 and abs(b1["height"] - b2["height"]) < .5, "one exercise and five exercises have the same colour and size")
-        check(dot(1).locator(".tick svg").count() == 1, "a trained day has a check mark")
-        check("linear-gradient" not in css(1, "backgroundImage") and "linear-gradient" in css(3, "backgroundImage"), "a one-part day is solid; a combo day (Legs + Arms) is split")
-        check(css(1, "backgroundColor") != css(0, "backgroundColor"), "a trained day is coloured, a rest day is not")
+        check(same and abs(b1["width"] - b2["width"]) < .5 and abs(b1["height"] - b2["height"]) < .5, "one exercise and five exercises look the same")
+        check(dot(1).locator("svg.tick").count() == 1 and dot(3).locator("svg.tick").count() == 1, "a trained day has a tick, whatever it held (one body part or two)")
+        check(dot(0).locator(".tick").count() == 0 and dot(5).locator(".tick").count() == 0, "a rest day and a day to come have none")
+        check(css(1, "backgroundImage") == "none" and css(3, "backgroundImage") == "none", "the mark is a plain box: no body-part colouring")
+        pen = dot(1).locator("svg.tick").evaluate("e => getComputedStyle(e).stroke")
+        check(pen != css(1, "color"), f"the tick is in pen, not in the toner colour ({pen})")
         sizes = [dot(i).bounding_box() for i in range(7)]
-        check(all(abs(s["width"] - s["height"]) < .5 for s in sizes), "every mark is a circle")
+        check(all(abs(s["width"] - s["height"]) < .5 for s in sizes), "every mark is a square box")
         check(min(s["width"] for s in sizes) >= 44, f"every mark is at least 44px wide ({min(s['width'] for s in sizes):.0f}px)")
 
         # ---- the other kinds of day
-        check(dot(0).get_attribute("class").strip() == "dot" and dot(0).get_attribute("href") is None, "a past day with nothing logged is a plain, quiet circle")
-        check(dot(4).get_attribute("class").split() == ["dot", "pending"] and dot(4).get_attribute("href") is None, "today, not yet done, is an outlined circle and not a link")
+        check(dot(0).get_attribute("class").strip() == "dot" and dot(0).get_attribute("href") is None, "a past day with nothing logged is a plain, empty box")
+        check(dot(4).get_attribute("class").split() == ["dot", "pending"] and dot(4).get_attribute("href") is None, "today, not yet done, is a heavy empty box and not a link")
         check(all(dot(i).get_attribute("class").split() == ["dot", "future"] for i in (5, 6)), "days still to come are fainter")
         labels = [dot(i).get_attribute("aria-label") for i in range(7)]
         check(labels[1] == "Monday, Dec 28: 1 exercise, Legs" and labels[2] == "Tuesday, Dec 29: 5 exercises, Legs" and labels[3] == "Wednesday, Dec 30: 2 exercises, Legs and Arms",
@@ -110,10 +112,10 @@ try:
         # ---- tapping a day opens it in History
         dot(1).click(); page.wait_for_selector("#day-detail .item")
         check(page.url.endswith(f"#/history/{day(1)}"), f"tapping Monday opens that day: {page.url[-22:]}")
-        check("Foxtrot lift" in page.inner_text("#day-detail") and page.locator(".cell.picked").get_attribute("data-day") == day(1), "History shows Monday's entries, with Monday picked")
+        check("Foxtrot lift" in page.inner_text("#day-detail") and page.locator(".daybtn.picked").get_attribute("data-day") == day(1), "History shows Monday's entries, with Monday picked")
         page.go_back(); page.wait_for_selector(".week .dot")
         dot(2).click(); page.wait_for_selector("#day-detail .item")
-        check(page.locator(".cell.picked").get_attribute("data-day") == day(2), "tapping Tuesday opens Tuesday")
+        check(page.locator(".daybtn.picked").get_attribute("data-day") == day(2), "tapping Tuesday opens Tuesday")
 
         # ---- today gets logged: the line, the mark and the goal
         log(TODAY.isoformat(), ["Charlie raise"])
@@ -129,11 +131,12 @@ try:
         except Exception: pass  # the check below reports what was actually shown
         check(page.inner_text(".today-line") == "Today: Charlie raise, Golf hold, Hotel hold, Alpha squat and 1 more", f"a long day is shortened: {page.inner_text('.today-line')!r}")
         check("Charlie raise" in page.inner_text(".today-line") and page.inner_text(".today-line").count("Charlie raise") == 1, "an exercise logged twice is named once")
-        check("linear-gradient" in css(4, "backgroundImage"), "today (Arms and Legs now) is split like any combo day")
+        lab = dot(4).get_attribute("aria-label")
+        check("Arms" in lab and "Legs" in lab, f"today's tick is described with both body parts: {lab!r}")
 
         # ---- dark mode
         page.emulate_media(color_scheme="dark"); time.sleep(.3)
-        tick = page.locator(".week .dot.done .tick").first.evaluate("e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]")
+        tick = page.locator(".week .dot.done .tick").first.evaluate("e => [getComputedStyle(e).stroke, getComputedStyle(document.body).backgroundColor]")
         check(contrast(*tick) >= 4.5, f"dark mode: the check mark is readable ({contrast(*tick):.1f}:1)")
         shot("3_week_dark"); page.emulate_media(color_scheme="light")
 
@@ -151,9 +154,10 @@ try:
         page.goto(f"{BASE2}/#/home"); page.wait_for_selector(".week .dot")
         check(page.locator("#notice").count() == 1, "new install, new phone: the notice is shown")
         check(page.locator(".week .dot.done").count() == 0 and page.locator(".dot.pending").count() == 1, "new install: no marks filled in, today waiting")
-        metas = page.locator(".rows .item").evaluate_all("els => els.map(e => [e.querySelector('.title').textContent, e.querySelector('.muted').textContent])")
+        metas = [[page.inner_text(".sheet-head"), page.inner_text(".sheet-meta")]] + page.locator(".strip").evaluate_all("els => els.map(e => [e.querySelector('b').textContent, e.querySelector('.muted').textContent])")
         check(metas == [["Gentle full-body starter", "10 exercises, about 14 min"], ["Lower body", "11 exercises, about 14 min"], ["Shoulders and posture", "8 exercises, about 12 min"]],
-              f"the three starter playlists are offered, with the times worked out in the research: {metas}")
+              f"the three starter playlists are offered (the first on the sheet, the others below), with the times worked out in the research: {metas}")
+        check(page.locator(".cells li").count() == 10, "the first playlist's ten exercises are on the sheet, each with a box")
         shot("4_new_install")
         page.goto(f"{BASE2}/#/run/{call2('GET', '/api/playlists')[0]['id']}"); page.wait_for_selector(".runner")
         check("Easy walk" in page.inner_text("#view") and "Next" in page.inner_text("#view"), "a starter playlist opens in the runner on its first exercise")

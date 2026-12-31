@@ -132,11 +132,11 @@ try:
         check({p["name"] for p in h["parts"]} == {"Legs", "Other", "Arms"}, "day has Arms, Legs and Other body parts")
 
         # history page
-        page.goto(f"{BASE}/#/history"); page.wait_for_selector(".heat")
-        n = page.locator("button.cell").count()
-        check(n == 7, f"7 active days drawn as buttons ({n})")
-        check(page.locator("button.cell .n").first.inner_text().isdigit(), "cells show exercise count")
-        page.locator("button.cell").nth(2).click(); check("Remove" in page.inner_text("#day-detail"), "tap a day shows its entries")
+        page.goto(f"{BASE}/#/history"); page.wait_for_selector(".weeks")
+        n = page.locator("table.grid").first.locator("button[data-day]").count()
+        check(n >= 1, f"this week's sheet has a button for each day with something logged ({n})")
+        check(page.locator("table.grid td.on").count() >= 6, "the day's exercises are ticked in the table")
+        page.locator("button[data-day]").first.click(); check("Remove" in page.inner_text("#day-detail"), "tap a day shows its entries")
         shot("7_history")
 
         # exercises page: add a body part from the exercise form, tag a new exercise with it
