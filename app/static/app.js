@@ -179,7 +179,7 @@ function drawWho() {
   const el = document.getElementById("who");
   if (!profile || !(multi() || profile.has_password)) { el.hidden = true; el.innerHTML = ""; return; }
   el.hidden = false;
-  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Your profile: ${esc(profile.name)}">Name <span class="hand">${esc(profile.name)}</span></a>
+  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Name ${esc(profile.name)}, your profile">Name <span class="hand">${esc(profile.name)}</span></a>
     <button class="link-btn" id="who-switch">${multi() ? "Switch profile" : "Sign out"}</button>`;
   document.getElementById("who-switch").onclick = () => (multi() ? showPicker() : signOut());
 }
@@ -198,6 +198,7 @@ async function showPicker() {
   if (cleanup) { cleanup(); cleanup = null; }
   document.body.classList.remove("running", "saving");
   document.body.classList.add("picking");
+  delete document.body.dataset.paper;
   setPhase(null);
   document.getElementById("who").hidden = true;
   const back = profile ? '<p><button class="link-btn" id="pick-cancel">Stay as ' + esc(profile.name) + "</button></p>" : "";
@@ -282,8 +283,9 @@ function setPhase(name) {
 function route() {
   if (picking) return; // the picker is showing
   if (!profile) { boot(); return; } // not loaded yet (the first load failed, for example): find out who this is
-  routeSeq++;
+  const seq = ++routeSeq;
   if (cleanup) { cleanup(); cleanup = null; }
+  focusTick = null;
   document.body.classList.remove("running", "saving");
   setPhase(null);
   const hash = location.hash.replace(/^#/, "") || "/home";
@@ -296,7 +298,7 @@ function route() {
   });
   const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, profile: viewProfile };
   window.scrollTo(0, 0);
-  (views[page] || viewHome)(arg).catch((e) => { if (e.needsLogin) return; $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
+  (views[page] || viewHome)(arg).catch((e) => { if (e.needsLogin || seq !== routeSeq) return; $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
 }
 window.addEventListener("hashchange", route);
 /* Find out who this browser is signed in as, then show the app (or the picker). */
@@ -331,12 +333,25 @@ function subline(h) {
   return "Start with the timer and it walks you through every set.";
 }
 /* The playlist Today leads with: one you picked with "Use this" (until the page is reloaded), otherwise the one you ran last. */
-let sheetChoice = null;
+let sheetChoice = null, sheetChoiceFor = null; // sheetChoiceFor: whose choice it is (another profile starts fresh)
 let focusTick = null; // after a box is ticked the page redraws; this puts the cursor back on it
+let homeDraw = 0;     // each redraw of Today gets a number, so a slow older one can't paint over a newer one
+let homeDate = null;  // the day Today was drawn for
+const ticking = new Map(); // exercise id -> the state a box is being saved as (drawn disabled until the save finishes)
+const retryIds = new Map(); // exercise id -> the workout id of a save that failed, reused so a retry can't log it twice
+/* A home-screen app can sit on Today overnight. Coming back on a new day, draw today's page instead of yesterday's boxes. */
+const refreshOnNewDay = () => {
+  if (document.visibilityState !== "visible" || !homeDate || homeDate === ymd(new Date()) || !profile || picking) return;
+  if ((location.hash.replace(/^#\/?/, "").split("/")[0] || "home") === "home") route();
+};
+document.addEventListener("visibilitychange", refreshOnNewDay);
+window.addEventListener("pageshow", refreshOnNewDay);
 async function viewHome() {
-  const seq = routeSeq;
+  const seq = routeSeq, draw = ++homeDraw;
   const [h, playlists] = await Promise.all([api("GET", `/api/history?today=${ymd(new Date())}`), api("GET", "/api/playlists")]);
-  if (seq !== routeSeq) return;
+  if (seq !== routeSeq || draw !== homeDraw) return;
+  homeDate = h.today;
+  if (sheetChoiceFor !== profile.id) { sheetChoice = null; sheetChoiceFor = profile.id; }
   const ws = parseYmd(h.week_start);
   const letters = "SMTWTFS";
   /* The playlist you logged most recently, if it still exists (history keeps the playlist's name). */
@@ -377,9 +392,10 @@ async function viewHome() {
   let noticeSeen = false;
   try { noticeSeen = localStorage.getItem(NOTICE_KEY) === "1"; } catch (_) { /* storage blocked: just show it each time */ }
   const cells = sheet && sheet.items.length ? `<ol class="cells" aria-label="${esc(sheet.name)}, tick what you have done today">${sheet.items.map((x, i) => {
-      const done = doneToday.some((r) => r.exercise_id === x.id);
+      const saving = ticking.has(x.id); // being saved right now: show what it is becoming, and don't take another tap yet
+      const done = saving ? ticking.get(x.id) : doneToday.some((r) => r.exercise_id === x.id);
       return `<li><label><b>${i + 1}. ${esc(x.name)}</b><span class="dose">${esc(exSummary(x))}</span>
-        <input type="checkbox" data-tick="${x.id}" ${done ? "checked" : ""} aria-label="${esc(x.name)}, done today">
+        <input type="checkbox" data-tick="${x.id}" ${done ? "checked" : ""} ${saving ? "disabled" : ""} aria-label="${esc(x.name)}, done today">
         <span class="done">Done today<span class="box">${tickSvg(i)}</span></span></label></li>`;
     }).join("")}</ol>` : sheet ? `<p class="sheet-empty">This playlist has no exercises yet. <a href="#/playlists">Add some</a>.</p>` : "";
   const others = playlists.filter((q) => !sheet || q.id !== sheet.id);
@@ -405,29 +421,52 @@ async function viewHome() {
     ${sheet ? "" : `<p class="empty">You have no playlists yet. <a href="#/playlists">Build your first playlist</a> from your exercises.</p>`}
     ${others.length ? `<section class="others"><h2>Your other playlists</h2>${others.map((q) => `
       <div class="strip" data-paper="${paperOf(q)}"><div class="name"><b>${esc(q.name)}</b><span class="muted">${playlistMeta(q)}</span></div>
-        <button class="link-btn" data-use="${q.id}" aria-label="Use ${esc(q.name)} on this page">Use this</button></div>`).join("")}</section>` : ""}`;
+        <button class="link-btn" data-use="${q.id}" aria-label="Use this: ${esc(q.name)}">Use this</button></div>`).join("")}</section>` : ""}`;
   if (focusTick != null) { $view.querySelector(`[data-tick="${focusTick}"]`)?.focus(); focusTick = null; }
   document.getElementById("notice-ok")?.addEventListener("click", () => {
     try { localStorage.setItem(NOTICE_KEY, "1"); } catch (_) { /* storage blocked */ }
     document.getElementById("notice")?.remove();
   });
-  $view.querySelectorAll("[data-use]").forEach((b) => (b.onclick = () => { sheetChoice = Number(b.dataset.use); viewHome(); window.scrollTo(0, 0); }));
+  $view.querySelectorAll("[data-use]").forEach((b) => (b.onclick = () => { sheetChoice = Number(b.dataset.use); sheetChoiceFor = profile.id; viewHome(); window.scrollTo(0, 0); }));
   /* Ticking a box logs that exercise for today, like the Log button on the Exercises page; unticking takes today's entries for it back out. */
   $view.querySelectorAll("[data-tick]").forEach((box) => box.addEventListener("change", async () => {
     const x = sheet.items.find((i) => i.id === Number(box.dataset.tick));
     if (!x || box.disabled) return;
+    if (ymd(new Date()) !== h.today) { // the page was left open past midnight: these boxes are yesterday's, so don't act on them
+      toast("It's a new day, so Today has been refreshed."); viewHome(); return;
+    }
+    const want = box.checked;
+    const mine = doneToday.filter((q) => q.exercise_id === x.id);
+    /* Unticking removes today's entries for it. If one of them isn't what a tick would have made (the timer logged some sets, or another
+       playlist did), ask first, because ticking again can't bring those back. */
+    if (!want && (mine.length > 1 || mine.some((q) => q.sets !== (x.sets || 1) || (q.playlist || "") !== sheet.name)) &&
+        !confirm(`Take ${x.name} out of today? ${mine.length > 1 ? `That removes ${mine.length} entries` : "That removes the entry"} ${mine.some((q) => q.playlist && q.playlist !== sheet.name) ? "from another playlist" : "you logged earlier"}, and ticking it again won't bring ${mine.length > 1 ? "them" : "it"} back as it was.`)) {
+      box.checked = true; return;
+    }
     box.disabled = true; // before the request, so a double tap can't log it twice
+    ticking.set(x.id, want);
+    let saved = false;
     try {
-      if (box.checked) {
-        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), profile_id: profile.id, playlist_name: sheet.name,
+      if (want) {
+        const wid = retryIds.get(x.id) || uuid(); retryIds.set(x.id, wid); // the same id on a retry, so a save whose reply got lost isn't logged twice
+        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: wid, profile_id: profile.id, playlist_name: sheet.name,
           entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
-        if (r.logged === 0) toast("That exercise isn't available to you any more, so nothing was logged.");
+        if (r.logged === 0 && !r.duplicate) toast("That exercise isn't available to you any more, so nothing was logged.");
+        retryIds.delete(x.id);
       } else {
-        for (const r of doneToday.filter((q) => q.exercise_id === x.id)) await api("DELETE", `/api/logs/${r.id}`);
+        for (const r of mine) await api("DELETE", `/api/logs/${r.id}`);
       }
-    } catch (err) { if (err.needsLogin) return; toast(explain(err)); }
+      saved = true;
+    } catch (err) {
+      if (err.needsLogin) { ticking.delete(x.id); return; }
+      toast(explain(err));
+    }
+    ticking.delete(x.id);
+    if (seq !== routeSeq) return;
+    if (!saved) box.checked = !want; // it didn't save, so the box goes back to what is true
+    box.disabled = false;
     focusTick = x.id;
-    if (seq === routeSeq) viewHome(); // fresh numbers for the week, the streak and the boxes
+    viewHome().catch(() => { /* offline: the box stays as it is until the next visit */ }); // fresh numbers for the week, the streak and the boxes
   }));
   $view.querySelectorAll("[data-pending]").forEach((box) => {
     const w = unsaved.find((x) => x.id === box.dataset.pending);
@@ -598,8 +637,9 @@ async function viewExercises() {
       if (ev.submitter) ev.submitter.disabled = true; // a double tap must not add it twice
       try {
         if (editing) await api("PUT", `/api/exercises/${editing.id}`, payload); else await api("POST", "/api/exercises", payload);
-        await reload(); draw(null);
-      } catch (err) { draw(mode, readForm(true), err.message); }
+      } catch (err) { draw(mode, readForm(true), err.message); return; }
+      try { await reload(); } catch (_) { toast("Saved. The list couldn't refresh, so reload the page to see it."); } // saved is saved: don't offer to add it again
+      draw(null);
     });
     $view.querySelectorAll("details.ex").forEach((d) => d.addEventListener("toggle", () => {
       if (d.open) $view.querySelectorAll("details.ex[open]").forEach((o) => { if (o !== d) o.open = false; });
@@ -614,9 +654,10 @@ async function viewExercises() {
       if (b.disabled) return;
       b.disabled = true; // before the request, so a double tap can't log it twice
       const x = exercises.find((q) => q.id == b.dataset.log);
+      b.dataset.wid = b.dataset.wid || uuid(); // kept for "Try again": a save whose reply got lost isn't logged a second time
       try {
-        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), profile_id: profile.id, entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
-        if (r.logged === 0) { // the owner made it personal while this page was open
+        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: b.dataset.wid, profile_id: profile.id, entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
+        if (r.logged === 0 && !r.duplicate) { // the owner made it personal while this page was open
           toast("That exercise isn't available to you any more, so nothing was logged.");
           await reload(); draw(null);
           return;
@@ -835,12 +876,12 @@ async function viewHistory(selected) {
     const head = keys.map((k, i) => {
       const n = parseYmd(k).getDate(), inner = `<span aria-hidden="true">${letters[i]}</span><span>${n}</span>`;
       return h.days[k]
-        ? `<th scope="col"><button class="daybtn ${k === selected ? "picked" : ""}" data-day="${k}" aria-label="${esc(dayLabel(k))}">${inner}</button></th>`
-        : `<th scope="col" class="blank"><span class="daybtn" aria-label="${esc(fmtDate(k))}">${inner}</span></th>`;
+        ? `<th scope="col"><button class="daybtn ${k === selected ? "picked" : ""}" data-day="${k}" aria-pressed="${k === selected}" aria-label="${esc(dayLabel(k))}">${inner}</button></th>`
+        : `<th scope="col" class="blank"><span class="daybtn"><span class="sr">${esc(fmtDate(k))}</span><span aria-hidden="true">${letters[i]}</span><span aria-hidden="true">${n}</span></span></th>`;
     }).join("");
     if (!names.length) return '<p class="muted wk-empty">Nothing logged this week.</p>';
     return `<table class="grid"><thead><tr><td></td>${head}</tr></thead><tbody>${names.map((nm) => `<tr><th scope="row">${esc(nm)}</th>${keys.map((k, i) =>
-      rows.get(nm).has(i) ? `<td class="on" data-day-cell="${k}">${tickSvg(i)}<span class="sr">done</span></td>` : "<td></td>").join("")}</tr>`).join("")}</tbody></table>`;
+      rows.get(nm).has(i) ? `<td class="on">${tickSvg(i)}<span class="sr">done</span></td>` : "<td></td>").join("")}</tr>`).join("")}</tbody></table>`;
   };
   const weekBlock = (start, i) => {
     const end = addDays(start, 6), keys = Array.from({ length: 7 }, (_, j) => ymd(addDays(start, j)));
@@ -849,13 +890,13 @@ async function viewHistory(selected) {
     const open = i < 2 || (selected && keys.includes(selected));
     return `<details class="wk ${i >= 4 ? "later" : ""}" ${open ? "open" : ""}><summary><span class="wk-title">${title}</span>
       <span class="wk-days">${days ? plural(days, "day") : i === 0 ? "none yet" : "Rest week"}</span><span class="chev" aria-hidden="true"></span></summary>
-      <div class="wk-body"><p class="wk-range">${range(start, end)}</p>${weekTable(start)}</div></details>`;
+      <div class="wk-body"><p class="wk-range">${range(start, end)}, ${end.getFullYear()}</p>${weekTable(start)}</div></details>`;
   };
   const sm = h.summary;
   const name = profile.name;
   $view.innerHTML = `
     <h1>History</h1>
-    <p class="print-only">Exercise record for ${esc(name)}, printed ${esc(fmtDate(h.today))}. A tick is a day the exercise was done.</p>
+    <p class="print-only">Exercise record for ${esc(name)}, printed ${esc(parseYmd(h.today).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }))}. A tick is a day the exercise was done.</p>
     <div class="stats no-print">
       <div class="stat"><b>${h.streak}</b><span>days running</span></div>
       <div class="stat"><b>${h.longest_streak}</b><span>longest run</span></div>
@@ -877,6 +918,7 @@ async function viewHistory(selected) {
       <a class="btn" href="/api/export/history.csv" download>Download history (CSV)</a></div>`;
   /* Printing shows the last four weeks. Details that are closed print as nothing, so open those weeks first. */
   const openForPrint = () => $view.querySelectorAll("details.wk:not(.later)").forEach((d) => { d.open = true; });
+  if (cleanup) cleanup(); // a redraw of this page (after Remove) must not leave the old listener behind
   window.addEventListener("beforeprint", openForPrint);
   cleanup = () => window.removeEventListener("beforeprint", openForPrint);
   document.getElementById("print").onclick = () => { openForPrint(); window.print(); };
@@ -896,8 +938,8 @@ async function viewHistory(selected) {
   };
   showDay(selected);
   $view.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => {
-    $view.querySelectorAll(".daybtn.picked").forEach((c) => c.classList.remove("picked"));
-    b.classList.add("picked");
+    $view.querySelectorAll(".daybtn.picked").forEach((c) => { c.classList.remove("picked"); c.setAttribute("aria-pressed", "false"); });
+    b.classList.add("picked"); b.setAttribute("aria-pressed", "true");
     showDay(b.dataset.day);
   }));
 }
@@ -1052,7 +1094,7 @@ async function viewRun(id) {
   const [playlists, bp] = await Promise.all([api("GET", "/api/playlists"), api("GET", "/api/body_parts")]);
   if (seq !== routeSeq) return; // never start a workout screen the person already left
   const p = playlists.find((x) => x.id == id);
-  if (!p || !p.items.length) { $view.innerHTML = '<p class="empty">This playlist is empty or missing. <a href="#/playlists">Go to playlists</a></p>'; return; }
+  if (!p || !p.items.length) { delete document.body.dataset.paper; $view.innerHTML = '<p class="empty">This playlist is empty or missing. <a href="#/playlists">Go to playlists</a></p>'; return; }
   const R = (runner = {
     p, steps: buildSteps(p.items), i: 0, endAt: 0, remMs: 0, paused: false, started: false,
     runsDone: p.items.map(() => 0), lastBeep: null, rep: 1, timer: null, finished: false, finishing: false,
@@ -1060,6 +1102,7 @@ async function viewRun(id) {
   });
   document.body.classList.add("running");
   document.body.dataset.paper = paperOf(p);
+  sheetChoice = p.id; sheetChoiceFor = profile.id; // Today leads with the playlist you started last
   cleanup = () => { clearInterval(R.timer); unlockScreen(); releaseAudio(); runner = null; delete document.body.dataset.paper; };
 
   const cur = () => R.steps[R.i];

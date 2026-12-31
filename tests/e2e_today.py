@@ -72,11 +72,11 @@ try:
         browser = p.chromium.launch(channel=os.environ.get("PT_BROWSER_CHANNEL", "msedge") or None, headless=True)
         errors = []
 
-        def new_page(w=390, h=844, scheme="light"):
+        def new_page(w=390, h=844, scheme="light", accept=True):
             ctx = browser.new_context(viewport={"width": w, "height": h}, color_scheme=scheme)
             page = ctx.new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.on("dialog", lambda d: d.accept())
+            if accept: page.on("dialog", lambda d: d.accept())
             page.clock.install(time=dt.datetime(2026, 12, 31, 12, 0, 0)); page.clock.pause_at(dt.datetime(2026, 12, 31, 12, 0, 1))
             page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week")
             page.evaluate("localStorage.setItem('pt-notice-seen', '1')")
@@ -144,7 +144,7 @@ try:
         # a failed save says so and leaves the box as it was
         reload_home(page)
         page.route("**/api/logs", lambda r: r.abort())
-        page.locator("[data-tick]").first.check(); page.wait_for_selector("#toast.show")
+        page.locator("[data-tick]").first.click(); page.wait_for_selector("#toast.show")   # click, not check(): the box is meant to flip back
         page.wait_for_function("document.querySelectorAll('[data-tick]:checked').length === 0")
         check("connection" in page.inner_text("#toast").lower() and today_rows() == [], f"offline: a message, nothing logged, the box is empty again ({page.inner_text('#toast')!r})")
         page.unroute("**/api/logs")
@@ -197,6 +197,102 @@ try:
         check(page.evaluate("[...document.querySelectorAll('#nav a')].every((a) => a.getBoundingClientRect().right <= innerWidth + .5 && a.getBoundingClientRect().height >= 44)"), "all four tabs fit and are 44 px tall")
         ctx.close()
 
+        # ---- 6b. things that go wrong in real use (found by review): midnight, no connection, quick taps, a page that fails late
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+        ctx, page = new_page()
+        page.locator("[data-tick]").nth(0).check(); wait_rows(1, "tick"); page.wait_for_selector(".week .dot.done")
+        # the page is left open overnight: it must not act on yesterday's boxes
+        page.clock.set_fixed_time(dt.datetime(2027, 1, 1, 0, 10, 0))
+        page.locator("[data-tick]").nth(0).uncheck()
+        page.wait_for_selector("#toast.show"); page.wait_for_function("document.querySelector('.day.today .letter').textContent === 'F'")
+        check("new day" in page.inner_text("#toast") and len(today_rows()) == 1, "unticking on a page left open past midnight doesn't delete yesterday's entry; it refreshes instead")
+        check(not page.locator("[data-tick]").first.is_checked(), "and the new day's boxes are empty")
+        page.clock.set_fixed_time(dt.datetime(2026, 12, 31, 12, 0, 0)); reload_home(page)
+        page.clock.set_fixed_time(dt.datetime(2027, 1, 2, 9, 0, 0))
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_function("document.querySelector('.day.today .letter').textContent === 'S'")
+        check(page.locator(".week .day.today").evaluate("e => e.parentElement.children[6] === e") and page.locator("[data-tick]:checked").count() == 0,
+              "coming back to the app on a new day redraws Today for that day")
+        page.clock.set_fixed_time(dt.datetime(2026, 12, 31, 12, 0, 0)); reload_home(page)
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+
+        # no connection at all: the box goes back and can be tapped again
+        reload_home(page)
+        page.route("**/api/**", lambda r: r.abort())
+        page.locator("[data-tick]").nth(0).click()
+        page.wait_for_selector("#toast.show"); page.wait_for_function("!document.querySelector('[data-tick]').checked && !document.querySelector('[data-tick]').disabled")
+        check(today_rows() == [] and not page.locator("[data-tick]").first.is_checked(), "offline tick: nothing was logged, and the box is empty and enabled again")
+        page.unroute("**/api/**")
+        page.locator("[data-tick]").nth(0).check(); check(wait_rows(1, "retry"), "and the same box saves once the connection is back")
+        page.wait_for_selector(".week .dot.done")
+        page.wait_for_function("!document.querySelector('[data-tick]:disabled')")
+        page.route("**/api/**", lambda r: r.abort())
+        page.locator("[data-tick]").nth(0).click()
+        page.wait_for_function("document.querySelector('[data-tick]').checked && !document.querySelector('[data-tick]').disabled")
+        check(len(today_rows()) == 1, "offline untick: the box is ticked again, because nothing was removed")
+        page.unroute("**/api/**")
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+
+        # two quick ticks while the page is redrawing from the first
+        reload_home(page)
+        sheet_names = page.locator(".cells li b").evaluate_all("els => els.map((e) => e.textContent.replace(/^\\d+\\. /, ''))")
+        held, held_post = [], []
+        page.route("**/api/history**", lambda r: held.append(r))
+        page.locator("[data-tick]").nth(0).check(); wait_rows(1, "A saved")
+        for _ in range(50):
+            if held: break
+            time.sleep(.1)
+        page.route("**/api/logs", lambda r: held_post.append(r))     # from here, B's save is slow
+        page.locator("[data-tick]").nth(1).check()
+        for _ in range(50):
+            if held_post: break
+            time.sleep(.1)
+        for r in held[:1]: r.continue_()                               # the redraw that began before B was ticked now paints
+        held.clear(); time.sleep(.5)
+        b_box = page.locator("[data-tick]").nth(1)
+        check(b_box.is_checked() and b_box.is_disabled(), "a redraw that started before the second tick still shows it ticked, and locked until its save finishes")
+        for r in held_post: r.continue_()
+        page.unroute("**/api/logs"); time.sleep(.3)
+        for r in held: r.continue_()
+        page.unroute("**/api/history**")
+        wait_rows(2, "B saved"); page.wait_for_function("!document.querySelector('[data-tick]:disabled')")
+        rows = today_rows()
+        check(sorted(r["name"] for r in rows) == sorted(sheet_names[:2]) and page.locator("[data-tick]:checked").count() == 2,
+              f"both are logged exactly once and both show ticked ({[r['name'] for r in rows]})")
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+
+        # unticking something the timer logged asks first, and "Cancel" leaves it alone
+        ctx.close()
+        log(TODAY.isoformat(), "One", [names[0]], sets=1)   # one set done, where the playlist asks for two
+        ctx, page = new_page(accept=False)
+        page.evaluate(f"sheetChoice = {one}; sheetChoiceFor = profile.id; viewHome()"); page.wait_for_function("document.querySelector('.sheet-head').textContent === 'One'")
+        asked = []
+        page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+        page.locator("[data-tick]").first.click(); time.sleep(.5)   # click, not uncheck(): Cancel puts the tick back
+        check(len(asked) == 1 and "Alpha squat" in asked[0] and len(today_rows()) == 1 and page.locator("[data-tick]").first.is_checked(),
+              f"unticking an entry the timer made (1 of 2 sets) asks first, and Cancel keeps it ({asked[:1]})")
+        page.once("dialog", lambda d: d.accept())
+        page.locator("[data-tick]").first.uncheck(); wait_rows(0, "confirmed")
+        check(today_rows() == [], "and OK removes it")
+        ctx.close()
+
+        # a page that fails to load after you have moved on must not draw over where you are now
+        ctx, page = new_page()
+        held_bp = []
+        page.route("**/api/body_parts", lambda r: held_bp.append(r))
+        page.evaluate("location.hash = '#/history'"); time.sleep(.5)
+        page.evaluate("location.hash = '#/home'"); page.wait_for_selector(".week")
+        for r in held_bp: r.abort()
+        time.sleep(.6)
+        check(page.locator(".week").count() == 1 and "Couldn't load" not in page.inner_text("#view"), "a History load that fails after you went back to Today leaves Today alone")
+        page.unroute("**/api/body_parts")
+        # another person's "Use this" choice isn't carried over, and the picker has no leftover paper
+        page.evaluate(f"sheetChoice = {three}; sheetChoiceFor = -1; viewHome()"); time.sleep(.5)
+        check(not page.inner_text(".sheet-head").startswith("Three"), "a playlist chosen by someone else on this phone isn't shown to you")
+        page.evaluate("showPicker()"); page.wait_for_selector(".tiles")
+        check(page.evaluate("document.body.dataset.paper === undefined"), "the sign-in screen isn't on a playlist's paper")
+        ctx.close()
+
         # ---- 7. History: a table for each week
         for r in [i for d in call("GET", f"/api/history?today={TODAY.isoformat()}")["days"].values() for i in d["items"]]: call("DELETE", f"/api/logs/{r['id']}")
         log(day(0), "One", [names[0], names[1]]); log(day(2), "Two", [names[4]]); log(day(8), "One", [names[0], names[5]]); log(day(40), "Two", [names[6]])
@@ -212,7 +308,7 @@ try:
         check(ticks == 3, f"a pen tick for each time it was done ({ticks})")
         alpha = wk.nth(0).locator("tbody tr", has_text=names[0]).locator("td").evaluate_all("els => els.map(e => e.classList.contains('on'))")
         check(alpha == [False, False, False, False, True, False, False], f"in the right day column: Alpha squat was Thursday only ({alpha})")
-        check(wk.nth(0).locator("thead th").evaluate_all("els => els.map(e => e.textContent.replace(/\\s+/g, ''))") == ["S27", "M28", "T29", "W30", "T31", "F1", "S2"], "the columns are the week's days with their dates")
+        check(wk.nth(0).locator("thead th").evaluate_all("els => els.map(e => { const c = e.cloneNode(true); c.querySelectorAll('.sr').forEach((x) => x.remove()); return c.textContent.replace(/\\s+/g, ''); })") == ["S27", "M28", "T29", "W30", "T31", "F1", "S2"], "the columns are the week's days with their dates")
         check(wk.nth(1).locator("summary .wk-days").inner_text() == "1 day" and wk.nth(6).locator("summary .wk-days").inner_text() == "1 day", "each week says how many days it holds")
         check(wk.nth(2).locator("summary .wk-days").inner_text() == "Rest week", "a week with nothing says Rest week")
         wk.nth(6).locator("summary").click()

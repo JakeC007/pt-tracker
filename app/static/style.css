@@ -3,7 +3,7 @@
    ladder: yellow, red, green, blue, black. */
 :root {
   --paper: var(--hp-white); --surface: var(--hp-white); --ink: var(--hp-ink); --pen: var(--hp-pen);
-  --muted: #4d4d4d; --line: #8c8c8c; --track: #e6e6e2; --desk: #d3d3d0;
+  --muted: #4d4d4d; --line: #8c8c8c; --desk: #d3d3d0;
   --focus: var(--hp-pen);
 
   --yellow: #f1c232;
@@ -22,7 +22,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --muted: #b9b8b2; --line: #7d7c78; --track: #2e2e31; --desk: #000;
+    --muted: #b9b8b2; --line: #7d7c78; --desk: #000;
     --yellow: #f4c94a; --red: #ef5e4c; --green: #46b36d; --blue: #5b8ae0; --black: #c9d2d8;
     --c-orange: #f0913d; --c-purple: #a98adb; --c-teal: #3fb5b5; --c-pink: #e47aa8;
   }
@@ -153,7 +153,6 @@ a.dot.done:hover { background: none; }
 .strip:last-child { border-bottom: 2.5px solid var(--ink); }
 .strip .name { flex: 1; min-width: 0; }
 .strip b { display: block; font: 700 1.2rem/1.15 var(--slab); overflow-wrap: anywhere; }
-.strip .use { flex: none; }
 .strip .link-btn { padding: .7rem .4rem; }
 
 /* ---------- history ---------- */
@@ -197,8 +196,6 @@ button.daybtn:hover:not(:disabled) { background: none; color: var(--ink); text-d
 .daybtn.picked { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 3px; }
 th.blank .daybtn { color: var(--muted); font-weight: 400; }
 table.grid td.on .tick { width: 1.7rem; height: 1.7rem; overflow: visible; fill: none; stroke: var(--pen); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
-.day-group { margin-top: 1.2rem; }
-.day-group > b { font-family: var(--display); font-size: 1.3rem; font-weight: 700; }
 
 /* ---------- session runner: the Handout look ----------
    The workout screen is a sheet of coloured copy paper. What was printed is black, what you have done is ticked in
