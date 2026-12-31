@@ -16,6 +16,7 @@ import os
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,7 +42,7 @@ REQUIRED_COLUMNS = {
 }
 # Version 1 backups have none of these tables. If a backup does have one, it has to be the real thing.
 PROFILE_COLUMNS = {
-    "profiles": {"id", "name", "password_hash", "is_admin", "weekly_goal"},
+    "profiles": {"id", "name", "password_hash", "is_admin", "weekly_goal", "created_at"},
     "sessions": {"token_hash", "profile_id", "last_seen"},
     "login_failures": {"profile_id", "failures", "locked_until"},
 }
@@ -96,14 +97,36 @@ def inspect(path):
             "last_day": last,
             # a version 1 backup has no profiles; restoring it makes one
             "profiles": one("SELECT COUNT(*) FROM profiles") if "profiles" in tables else 0,
+            "password_profiles": one("SELECT COUNT(*) FROM profiles WHERE password_hash IS NOT NULL") if "profiles" in tables else 0,
         }
     finally:
         conn.close()
 
 
+# SQLite lets any column hold any type. These must be numbers, or the pages could be made to show (or break on) text.
+NUMBER_COLUMNS = {
+    "body_parts": ["id", "position"],
+    "exercises": ["id", "sets", "reps", "reps_max", "hold_seconds", "duration_seconds", "per_side", "weight_lbs", "archived"],
+    "exercise_parts": ["exercise_id", "part_id"],
+    "playlists": ["id"],
+    "playlist_items": ["id", "playlist_id", "exercise_id", "position"],
+    "history": ["id", "exercise_id", "sets_done"],
+    "profiles": ["id", "is_admin", "weekly_goal"],
+}
+
+
 def _check_values(conn):
     """The table layout is right; now make sure the *values* are ones the app can safely show.
     A hand-edited or damaged backup must not be able to break the pages (or inject markup via a colour)."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger', 'view') LIMIT 1").fetchone():
+        raise RestoreError("That backup contains triggers or views, which PT Tracker never makes, so it can't be restored safely.")
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for table, columns in NUMBER_COLUMNS.items():
+        if table not in have:
+            continue
+        for column in columns:
+            if conn.execute(f"SELECT 1 FROM {table} WHERE typeof({column}) NOT IN ('integer', 'real', 'null') LIMIT 1").fetchone():
+                raise RestoreError(f'That backup has text where a number belongs ("{table}", "{column}"), so it can\'t be restored safely.')
     for (color,) in conn.execute("SELECT color FROM body_parts"):
         if color not in COLORS:
             raise RestoreError("That backup has a body part with an unknown color, so it can't be restored safely.")
@@ -159,49 +182,93 @@ def _prune(folder, keep_path):
         os.remove(full)
 
 
+def save_restore_point(db_path, prune=True):
+    """Copy the current database into restore-points/ (so a restore or a deleted profile can be undone) and return
+    the path. Older copies are pruned as before, except that a restore does that itself once it has succeeded
+    (the file it restores from may be one of the old ones)."""
+    data_dir = os.path.dirname(os.path.abspath(db_path))
+    folder = os.path.join(data_dir, "restore-points")
+    os.makedirs(folder, exist_ok=True)
+    _match_owner(folder, data_dir)
+    path = os.path.join(folder, f"pt-before-restore-{dt.datetime.now():%Y%m%d-%H%M%S-%f}.db")
+    exports.snapshot(db_path, path)
+    _match_owner(path, data_dir)
+    if prune:
+        _prune(folder, keep_path=path)
+    return path
+
+
+def _prepare(conn):
+    """Make a copy of a backup ready to go live: current layout, nobody signed in, no leftover wrong-password waits."""
+    migrate(conn)  # an older backup (no profiles yet) is upgraded; this also gives unowned history to the admin
+    # Without this flag the app would re-add the starter exercises on its next start.
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('seeded', '1')")
+    # Nobody stays signed in across a restore: the people (and their ids) may be different now.
+    conn.execute("DELETE FROM sessions")
+    conn.execute("DELETE FROM login_failures")
+    conn.commit()
+
+
+def _deadline(seconds):
+    """A progress callback that gives up. sqlite3's backup() retries forever while the database is locked."""
+    end = time.monotonic() + seconds
+    def check(status, remaining, total):
+        if time.monotonic() > end:
+            raise RestoreError("The database was busy, so the restore was stopped before it changed anything. Try again.")
+    return check
+
+
 def apply(db_path, backup_path):
     """Replace the data in `db_path` with the contents of `backup_path`. Returns a result dict."""
     summary = inspect(backup_path)  # refuse bad files before touching anything
 
     data_dir = os.path.dirname(os.path.abspath(db_path))
-    safety = folder = None
     created_db = not os.path.isfile(db_path)
-    if not created_db:
-        folder = os.path.join(data_dir, "restore-points")
-        os.makedirs(folder, exist_ok=True)
-        _match_owner(folder, data_dir)
-        safety = os.path.join(folder, f"pt-before-restore-{dt.datetime.now():%Y%m%d-%H%M%S-%f}.db")
-        exports.snapshot(db_path, safety)
-        _match_owner(safety, data_dir)
-    else:
-        os.makedirs(data_dir, exist_ok=True)
+    os.makedirs(data_dir, exist_ok=True)
+    safety = None if created_db else save_restore_point(db_path, prune=False)
 
-    # SQLite's backup API copies page by page inside one transaction on the destination: if it fails
-    # part-way, the live database is rolled back and left as it was.
-    src = sqlite3.connect(f"file:{backup_path}?mode=ro&immutable=1", uri=True)
-    dst = sqlite3.connect(db_path)
+    # Get the backup ready in a scratch copy first, and only copy it over the live database once it is finished and
+    # checked, so a problem in this step can never leave the live data half restored. SQLite's backup API copies
+    # page by page inside one transaction on the destination: if it fails part-way, the live database is rolled
+    # back and left as it was. Writing *into* the existing file keeps its owner and permissions.
+    fd, scratch = tempfile.mkstemp(prefix="restore-", suffix=".db", dir=data_dir)
+    os.close(fd)
     try:
-        src.backup(dst)
-        migrate(dst)  # brings an older backup (no profiles yet) up to this version; adds what's missing
-        # Without this flag the app would re-add the starter exercises on its next start.
-        dst.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('seeded', '1')")
-        # Nobody stays signed in across a restore: the people (and their ids) may be different now.
-        dst.execute("DELETE FROM sessions")
-        dst.execute("DELETE FROM login_failures")
-        # History must belong to someone or nobody could see it.
-        dst.execute("UPDATE history SET profile_id = (SELECT id FROM profiles WHERE is_admin = 1 ORDER BY id LIMIT 1) "
-                    "WHERE profile_id IS NULL")
-        dst.commit()
-        if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise RestoreError("The restored database failed its integrity check. Your previous data is saved at "
-                               f"{safety or 'n/a'}.")
+        src = sqlite3.connect(f"file:{backup_path}?mode=ro&immutable=1", uri=True)
+        work = sqlite3.connect(scratch)
+        try:
+            src.backup(work)
+            _prepare(work)
+            if work.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RestoreError("The backup failed its integrity check after it was upgraded, so nothing was changed.")
+        except sqlite3.Error as e:
+            raise RestoreError(f"That backup couldn't be prepared ({e}), so nothing was changed.")
+        finally:
+            src.close()
+            work.close()
+        ready = sqlite3.connect(f"file:{scratch}?mode=ro", uri=True)
+        dst = sqlite3.connect(db_path)
+        try:
+            ready.backup(dst, progress=_deadline(30))
+            dst.commit()
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise RestoreError("The restored database failed its integrity check. Your previous data is saved at "
+                                   f"{safety or 'n/a'}.")
+        except sqlite3.Error as e:
+            raise RestoreError(f"The restore didn't work ({e}). Your data was left as it was.")
+        finally:
+            ready.close()
+            dst.close()
     finally:
-        src.close()
-        dst.close()
+        for leftover in (scratch, scratch + "-journal"):
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
     if created_db:
         _match_owner(db_path, data_dir)
-    if folder:
-        _prune(folder, keep_path=backup_path)  # only after a successful restore
+    if safety:
+        _prune(os.path.dirname(safety), keep_path=backup_path)  # only after a successful restore
     return {"restored": summary, "restore_point": os.path.basename(safety) if safety else None}
 
 

@@ -74,6 +74,8 @@ try:
         add_profile("Sam")
         page.wait_for_selector("#who:not([hidden])")  # the page redraws a moment after the confirmation
         check(visible("#who") and "Me" in text("#who") and "Switch profile" in text("#who"), "with two profiles the bar shows who you are and a way to switch")
+        open_page("profile", "#add-person")
+        check("Your profile has no password" in text("#view"), "an admin with no password is told what that means once there are two profiles")
         open_page("exercises", "#new"); page.click("#new")
         check(page.locator('input[name="shared"][value="0"]').is_checked(), "a new exercise starts out as Only me once there are two profiles")
         page.click("#cancel")
@@ -160,6 +162,13 @@ try:
         page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('was deleted')")
         page.wait_for_function("document.querySelectorAll('details.person').length === 0 && document.getElementById('who').hidden")
         check(page.locator("details.person").count() == 0 and not visible("#who"), "deleting a profile removes it, and with one left the profile bar goes away")
+        # ---- 8. no connection at launch: a way to try again (a home-screen app has no reload button)
+        page.route("**/api/me", lambda r: r.abort())
+        page.reload(); page.wait_for_selector("#retry")
+        check("Couldn't load PT Tracker" in text("#view") and visible("#retry"), "if the first load fails, the screen says so and offers Try again")
+        page.unroute("**/api/me")
+        page.click("#retry"); page.wait_for_selector(".who-line")
+        check(visible(".who-line") and not visible("#retry"), "Try again loads the app once the connection is back")
         check(not errors, f"no script errors: {errors[:2]}")
         browser.close()
 finally:

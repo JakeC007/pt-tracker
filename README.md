@@ -6,19 +6,19 @@ The point is privacy. Your exercises and history live in one SQLite file in a co
 
 [One or two sentences from the owner on why they made it.]
 
-> **Not medical advice. Not a lock.** PT Tracker keeps track of exercises. It doesn't tell you what to do, and the starter exercises are general defaults, not a prescription. Check with your doctor or physical therapist, and stop if something hurts. Profiles can have a password, but they don't have to, and a profile without one opens with a tap. Treat the app as something for your home network or a VPN, and keep it off the open internet.
+> **Not medical advice. Not a lock.** PT Tracker keeps track of exercises. It doesn't tell you what to do, and the starter exercises are general defaults, not a prescription. Check with your doctor or physical therapist, and stop if something hurts. Profiles can have a password, but they don't have to, and a profile without one opens with a tap. Use it on your home network or over a VPN, and keep it off the open internet.
 
 ## Using it
 
 It is built for a phone. Open it in the browser, then add it to your home screen and run workouts from there.
 
-Here is how it goes. You see your therapist and they give you exercises. You add them on the Exercises page: sets, reps, a hold or a timed set, and whether you do each side. You put them in a playlist. At home you open the playlist and run it.
+You see your therapist, who gives you exercises. You add them on the Exercises page (sets, reps, a hold or a timed set, and whether you do each side), put them in a playlist, and run the playlist at home.
 
 The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. It tries to keep the screen on while you work out (see the HTTPS note below).
 
 The Today page shows your week, your streak and a weekly goal you can change. Each day you did something gets one mark, coloured by body part. One exercise and ten look the same. Tap a day to open it in History. You can export your history as a CSV file.
 
-A new install isn't empty. It comes with 18 general starter exercises and 3 sample playlists, so you can try the runner straight away. Edit or delete them freely. Where they came from is in [docs/starter-exercises.md](docs/starter-exercises.md).
+A new install comes with 18 general starter exercises and 3 sample playlists, so you can try the runner straight away. Edit or delete them freely. Where they came from is in [docs/starter-exercises.md](docs/starter-exercises.md).
 
 ### Profiles
 
@@ -26,11 +26,17 @@ If you are the only user, you can ignore this. One profile with no password open
 
 Add a second profile (Exercises page, "Profiles and passwords") and each browser asks "Who's working out?" and you pick one. Each profile has its own history, weekly goal and CSV export. Exercises and playlists are either "Everyone" or "Only me". The person who made a shared one can change it, and so can an admin.
 
-A password is optional. If you set one, it is stored as a salted scrypt hash. A browser that has signed in stays signed in for up to 400 days, and is signed out after 180 days without a visit. The browser keeps a cookie, and the database keeps only a hash of it. After 5 wrong passwords in a row that profile makes you wait 30 seconds, and the wait doubles with each further miss, up to 15 minutes. An admin can set a new password for someone who forgot theirs.
+A password is optional. If you set one, it is stored as a salted scrypt hash. A browser that has signed in stays signed in for up to 400 days, and is signed out after 180 days without a visit. The browser keeps a cookie, and the database keeps only a hash of it. After 5 wrong passwords in a row that profile makes you wait 30 seconds, and the wait doubles with each further miss, up to 15 minutes. An admin can set a new password for someone who forgot theirs. Anyone who can reach the app can also keep a profile waiting by typing wrong passwords. The wait clears itself within 15 minutes, and people who are already signed in aren't affected.
 
-The first profile is the admin. Only admins can add or delete profiles, download or restore backups, and rename, recolour or delete body parts. Deleting a profile removes their history and their "Only me" items. What they shared stays. The app won't let you delete the only profile or the only admin.
+The first profile is the admin. Only admins can add or delete profiles, download or restore backups, and rename, recolour or delete body parts. Deleting a profile removes their history and their "Only me" items, after saving a copy that you can bring back under "Earlier versions". What they shared stays. The app won't let you delete the only profile or the only admin.
 
-A profile without a password is not locked. Anyone who can reach the app can open it, and the list of profile names is visible before anyone signs in. A password only protects that one profile. It doesn't make the app safe to put on the open internet.
+A profile without a password is not locked. Anyone who can reach the app can open it, and the list of profile names is visible before anyone signs in. That includes the admin. If the admin has no password, anyone can tap that profile, download everyone's history, and reset or remove everyone else's password. Once there is a second profile, give the admin a password (the app reminds you). A password doesn't make the app safe to put on the open internet either.
+
+If you lose the admin's password, run this inside the container. It removes that profile's password and signs it out everywhere, and you can set a new one in the app:
+
+    python3 /opt/pt-tracker/app/reset_password.py --db /var/lib/pt-tracker/pt.db --profile Me --yes
+
+It is also how you get back in if someone sets a password on your profile while it has none. That is possible on a new install, because one profile with no password is open to everyone on the network.
 
 If you are upgrading from an older version, nothing is lost. An older database or backup is converted on first start into one admin profile called "Me", which owns all the old history.
 
@@ -42,7 +48,7 @@ I'd use [Tailscale](https://tailscale.com/). Put Tailscale on the container and 
 
 Tailscale also helps with HTTPS. The screen Wake Lock, which keeps your phone awake during a workout, only works over HTTPS (or localhost). Over plain http the app shows a hint to set Auto-Lock to Never instead. According to Tailscale's docs, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) can route traffic from your other devices to a local service, and it needs HTTPS certificates enabled for your tailnet ([how to enable them](https://tailscale.com/docs/how-to/set-up-https-certificates)). Read that second page before you turn it on: it says enabling HTTPS publishes your machine names on a public certificate ledger, so don't use it if your machine names are sensitive.
 
-I would not put PT Tracker on the open internet. The profile passwords are optional, they are only a basic lock, and the list of profile names is public. If you do it anyway, put something with real authentication in front of it.
+I would not put PT Tracker on the open internet. Profile passwords are optional and only a basic lock, and the list of profile names is public. If you do it anyway, put something with real authentication in front of it.
 
 ## Install
 
@@ -54,9 +60,9 @@ Paste this in the shell of your Proxmox VE host:
 
 It creates a new unprivileged Debian 12 container with 1 CPU core, 512 MB of RAM and a 2 GB disk. The script uses the [community-scripts](https://github.com/community-scripts) engine, which it fetches from `community-scripts/core`, to build the container. Inside it, `install/pt-tracker-install.sh` does the rest. It installs `python3-flask` and `gunicorn` with apt, downloads the latest GitHub release of this repo into `/opt/pt-tracker`, installs `deploy/pt-tracker.service` and starts it. Then it waits up to 30 seconds for the app to answer on port 8000. If it doesn't, it prints the last lines of the service log and stops. When it finishes, it prints the address, `http://<container address>:8000`.
 
-Two things to know first.
+The engine will show an "UNOFFICIAL SOURCE" prompt. That is expected, because this is not community-scripts' own repository and the engine warns you that the scripts come from somewhere else. Take the warning seriously. The script runs as root on your Proxmox host, so read `ct/pt-tracker.sh` and `install/pt-tracker-install.sh` before you paste the command. They are short.
 
-The engine will show an "UNOFFICIAL SOURCE" prompt. That is expected. This is not community-scripts' own repository, so the engine warns you that the scripts come from somewhere else. Take it seriously. The script runs as root on your Proxmox host, so read `ct/pt-tracker.sh` and `install/pt-tracker-install.sh` before you paste the command. They are short.
+The installer updates the container's operating system before it installs anything, as every community-scripts installer does. On an old Debian 12 template that is a lot of packages, so it can take ten minutes or more. Running `pveam update` on the host and downloading the newest Debian 12 template first makes it shorter.
 
 You will also see a few lines like `curl: (22) The requested URL returned error: 404` near the top. The engine looks for an ASCII banner for the app in its own repository and does not find one for PT Tracker, so it draws a plain "Community Scripts" banner instead. They are harmless, and the install carries on.
 
@@ -84,7 +90,7 @@ The app listens on port 8000 on every address the container has, so anything tha
 
 Only an admin sees these. On the Exercises page, "Download backup file" gives you `pt.db`. "Restore from a backup file" shows what is inside the file and asks before it replaces anything. Bad or damaged files are refused before anything changes.
 
-Every restore first saves your current data to `restore-points/` next to the database. The newest 5 are kept, plus anything from the last 30 days. To undo a restore, open "Earlier versions" under the restore button and tap "Go back to this". A restore signs everyone out, so people sign in again afterwards. A backup from an older version is upgraded as it goes in.
+Every restore first saves your current data to `restore-points/` next to the database. The newest 5 are kept, plus anything from the last 30 days. To undo a restore, open "Earlier versions" under the restore button and tap "Go back to this". A restore signs everyone out, so people sign in again afterwards. It also brings back the profiles and passwords exactly as they were in the backup. A backup made before you set a password has none, so after restoring it anyone can open that profile, and the app warns you before it happens. A backup from an older version is upgraded as it goes in.
 
 On the Proxmox host, `tools/proxmox/` has two scripts. Both need `PT_CTID`, the container's ID.
 

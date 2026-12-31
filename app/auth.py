@@ -141,5 +141,25 @@ def record_failure(conn, profile_id, now=None):
     return delay
 
 
+def begin_attempt(conn, profile_id, now=None):
+    """Take the write lock, then either refuse (returns the seconds to wait) or count this password try before it is
+    checked (returns 0). Counting first, under the lock, means parallel guesses can't all slip past one check.
+    The caller commits, checks the password, and calls clear_failures on success."""
+    now = time.time() if now is None else now
+    conn.execute("BEGIN IMMEDIATE")
+    wait = retry_after(conn, profile_id, now)
+    if wait:
+        conn.rollback()
+        return wait
+    record_failure(conn, profile_id, now)
+    conn.commit()
+    return 0
+
+
+def attempt_delay(conn, profile_id, now=None):
+    """The wait the last counted miss earned, for the reply to a wrong password."""
+    return retry_after(conn, profile_id, now)
+
+
 def clear_failures(conn, profile_id):
     conn.execute("DELETE FROM login_failures WHERE profile_id = ?", (profile_id,))

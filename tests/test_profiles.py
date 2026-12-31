@@ -171,7 +171,9 @@ st, body, _ = go(admin, "post", "/api/exercises", json={"name": "Admin private",
 admin_private = body["id"]
 st, body, _ = go(admin, "post", "/api/exercises", json={"name": "Admin shared", "sets": 2})
 admin_shared = body["id"]
-check(admin_shared and q("SELECT shared FROM exercises WHERE id = ?", admin_shared)[0][0] == 1, "no choice given means shared")
+check(admin_shared and q("SELECT shared FROM exercises WHERE id = ?", admin_shared)[0][0] == 0,
+      "with two profiles, a new exercise with no choice given is personal (a page opened before the second profile can't publish by accident)")
+go(admin, "put", f"/api/exercises/{admin_shared}", json={"name": "Admin shared", "sets": 2, "shared": True})
 sam_list, admin_list = names(sam), names(admin)
 check("Sam private" in sam_list and "Sam private" not in admin_list, "a personal exercise is only in its owner's list")
 check("Sam shared" in admin_list and "Admin shared" in sam_list and "Admin private" not in sam_list, "shared ones are in everyone's list")
@@ -519,6 +521,153 @@ fresh()
 st, body, _ = upload(browser(), nope)
 check(st == 200 and q("SELECT COUNT(*) FROM profiles WHERE is_admin = 1")[0][0] == 1 and q("SELECT COUNT(*) FROM history WHERE profile_id IS NULL")[0][0] == 0,
       "a backup with no admin or with unowned history is repaired on restore")
+
+# ======================================================================== 14. found in review
+import shutil, subprocess, threading
+
+def finishes_within(seconds, fn):
+    out = []
+    t = threading.Thread(target=lambda: out.append(fn()), daemon=True); t.start(); t.join(seconds)
+    return (out[0] if out else None), bool(out)
+
+# a session more than a day old must not make a restore hang (it used to hold the write lock for the whole request)
+fresh()
+old_c = browser(); go(old_c, "get", "/api/me")
+check(q("SELECT COUNT(*) FROM sessions")[0][0] == 1, "(setup) one session")
+q("UPDATE sessions SET last_seen = last_seen - 172800")
+go(old_c, "get", "/api/exercises")
+check(abs(q("SELECT last_seen FROM sessions")[0][0] - time.time()) < 60, "the 'last seen' time is saved even on a read-only request")
+q("UPDATE sessions SET last_seen = last_seen - 172800")
+bk = os.path.join(tmp, "old-session.db"); __import__("exports").snapshot(A.DB_PATH, bk)
+res, done = finishes_within(25, lambda: upload(old_c, bk)[0])
+check(done and res == 200, f"restoring with a day-old session finishes instead of hanging ({'ok' if done else 'HUNG'})")
+
+# a locked database makes a restore give up instead of waiting for ever
+fresh()
+bk2 = os.path.join(tmp, "locked.db"); __import__("exports").snapshot(A.DB_PATH, bk2)
+holder = sqlite3.connect(A.DB_PATH); holder.execute("BEGIN IMMEDIATE")
+orig_deadline = R._deadline; R._deadline = lambda seconds: orig_deadline(1)
+t0 = time.time()
+try:
+    R.apply(A.DB_PATH, bk2); gave_up = False
+except R.RestoreError as e:
+    gave_up = "busy" in str(e)
+finally:
+    R._deadline = orig_deadline; holder.rollback(); holder.close()
+check(gave_up and time.time() - t0 < 20, "a restore against a locked database stops with a clear message")
+check(not [f for f in os.listdir(A.DATA_DIR) if f.startswith("restore-")  and f.endswith(".db") and f != "restore-points"], "...and leaves no scratch file behind")
+
+# a failure while preparing the backup leaves the live data exactly as it was
+fresh()
+def dump_live():
+    cc = sqlite3.connect(A.DB_PATH)
+    try: return {t: cc.execute(f"select * from {t} order by rowid").fetchall() for t in ("exercises", "profiles", "history", "settings")}
+    finally: cc.close()
+before = dump_live(); good = os.path.join(tmp, "prep-fails.db"); __import__("exports").snapshot(A.DB_PATH, good)
+real_prepare = R._prepare
+def boom(conn): raise sqlite3.OperationalError("simulated")
+R._prepare = boom
+try:
+    R.apply(A.DB_PATH, good); failed_cleanly = False
+except R.RestoreError:
+    failed_cleanly = True
+finally:
+    R._prepare = real_prepare
+check(failed_cleanly and dump_live() == before, "if preparing the backup fails, the live database is untouched and the error is readable")
+
+# the profile list doesn't say who is an admin until you are in
+fresh()
+adm = browser(); go(adm, "get", "/api/me"); go(adm, "post", "/api/profiles", json={"name": "Sam"})
+check(all("is_admin" not in p for p in go(browser(), "get", "/api/profiles")[1]), "before picking a profile, the list shows names and password flags only")
+check(any(p.get("is_admin") for p in go(adm, "get", "/api/profiles")[1]), "...once signed in, it also says who is an admin")
+
+# a workout started as one profile is not saved as another, and entries nobody can log are reported
+me_id, sam_id = pid_of("Me"), pid_of("Sam")
+samc = signed_in(sam_id)
+go(adm, "post", "/api/exercises", json={"name": "Hidden from Sam", "shared": False}); hidden = q("SELECT id FROM exercises WHERE name = 'Hidden from Sam'")[0][0]
+shared_ex = [e for e in samc.get("/api/exercises").get_json()][0]["id"]
+st, body, _ = go(samc, "post", "/api/logs", json={"profile_id": me_id, "workout_id": "w-wrong", "entries": [{"exercise_id": shared_ex, "sets_done": 2}]})
+check(st == 409 and body["wrong_profile"] and q("SELECT COUNT(*) FROM history")[0][0] == 0 and q("SELECT COUNT(*) FROM saved_workouts")[0][0] == 0,
+      "a workout started as someone else is refused, and not marked as saved, so it can be sent again")
+st, body, _ = go(samc, "post", "/api/logs", json={"profile_id": sam_id, "workout_id": "w-ok", "entries": [{"exercise_id": shared_ex, "sets_done": 2}, {"exercise_id": hidden, "sets_done": 3}]})
+check(st == 201 and body == {"logged": 1, "skipped": 1}, f"the answer says how many entries could not be logged: {body}")
+check(go(samc, "post", "/api/logs", json={"entries": [{"exercise_id": shared_ex, "sets_done": 1}]})[0] == 201, "older phones that send no profile id still work")
+
+# a password reset clears the wait the old wrong guesses earned
+pw_c = signed_in(sam_id)
+go(pw_c, "put", f"/api/profiles/{sam_id}", json={"new_password": "first-pass"})
+q("DELETE FROM login_failures")
+statuses = []
+def guess(i): statuses.append(go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": f"bad{i}"})[0])
+threads = [threading.Thread(target=guess, args=(i,)) for i in range(12)]; [t.start() for t in threads]; [t.join() for t in threads]
+check(sorted(statuses) == [401] * 6 + [429] * 6, f"twelve wrong guesses at once: only the first six are answered, the rest must wait {sorted(statuses)}")
+check(go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": "first-pass"})[0] == 429, "(setup) Sam is now locked out")
+check(go(adm, "put", f"/api/profiles/{sam_id}", json={"new_password": "reset-pass"})[0] == 200
+      and go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": "reset-pass"})[0] == 200,
+      "after an admin resets the password, Sam can sign in straight away")
+
+# deleting a profile saves a copy first, so it can be undone from Earlier versions
+rp = os.path.join(A.DATA_DIR, "restore-points")
+n_before = len(os.listdir(rp)) if os.path.isdir(rp) else 0
+go(adm, "post", "/api/logs", json={"entries": [{"exercise_id": shared_ex, "sets_done": 1}]})
+go(samc, "post", "/api/logs", json={"entries": [{"exercise_id": shared_ex, "sets_done": 1}]})
+st = go(adm, "delete", f"/api/profiles/{sam_id}")[0]
+points = sorted(os.listdir(rp)) if os.path.isdir(rp) else []
+check(st == 200 and len(points) == n_before + 1 and R.inspect(os.path.join(rp, points[-1]))["profiles"] == 2,
+      "deleting a profile first saves a copy that still has them")
+check(any(x["summary"]["profiles"] == 2 for x in R.list_points(A.DB_PATH)), "...and it shows up under Earlier versions")
+
+# history never stays without an owner (0.1.0 code run for a while, or a hand edit, then upgraded again)
+fresh()
+conn = sqlite3.connect(A.DB_PATH)
+for d in ("2026-12-01", "2026-12-02"):
+    conn.execute("INSERT INTO history (log_date, exercise_name, sets_done, parts, logged_at) VALUES (?, 'x', 1, '[]', '2026-12-01T09:00:00')", (d,))
+conn.execute("UPDATE history SET profile_id = 999 WHERE log_date = '2026-12-02'"); conn.commit()
+S.migrate(conn)
+check(conn.execute("SELECT COUNT(*) FROM history WHERE profile_id = (SELECT id FROM profiles WHERE is_admin = 1)").fetchone()[0] == 2,
+      "history with no owner, or pointing at a profile that's gone, goes to the admin on the next start")
+conn.close()
+
+# hostile or damaged backups
+fresh()
+admin_b = browser(); go(admin_b, "get", "/api/me")
+base = os.path.join(tmp, "hostile-base.db"); __import__("exports").snapshot(A.DB_PATH, base)
+def variant(name, *sql):
+    path = os.path.join(tmp, name); shutil.copy(base, path)
+    cc = sqlite3.connect(path)
+    for stmt in sql: cc.execute(stmt)
+    cc.commit(); cc.close(); return path
+def refused(path):
+    try: R.inspect(path); return False
+    except R.RestoreError: return True
+check(refused(variant("text-reps.db", "UPDATE exercises SET reps = '<img src=x onerror=alert(1)>' WHERE id = 1")), "a backup with text where a number belongs is refused")
+check(refused(variant("text-sets.db", "INSERT INTO history (log_date, exercise_name, sets_done, parts, logged_at) VALUES ('2026-12-01', 'x', 'many', '[]', 'now')")),
+      "...also in the history")
+check(refused(variant("trigger.db", "CREATE TRIGGER t AFTER INSERT ON history BEGIN SELECT 1; END")), "a backup with a trigger is refused")
+check(refused(variant("view.db", "CREATE VIEW v AS SELECT 1")), "...or a view")
+check(refused(variant("no-created.db", "DROP TABLE sessions", "DROP TABLE login_failures", "DROP TABLE profiles", "CREATE TABLE profiles (id INTEGER PRIMARY KEY, name TEXT, password_hash TEXT, is_admin INTEGER, weekly_goal INTEGER)")),
+      "a profiles table missing a column is refused before anything is touched")
+orphan = variant("orphans.db", "DELETE FROM profiles")  # foreign keys are off here, so the history stays behind
+check(R.inspect(orphan)["profiles"] == 0, "(setup) a backup with no profiles")
+fresh()
+check(R.apply(A.DB_PATH, orphan) and q("SELECT COUNT(*), SUM(is_admin) FROM profiles")[0] == (1, 1), "restoring a backup with no profiles leaves one admin")
+
+# the summary says how many profiles have a password, so the confirmation can warn
+check(R.inspect(backup_v2)["password_profiles"] == 1 and R.inspect(v1_backup)["password_profiles"] == 0,
+      "a backup reports how many of its profiles have a password")
+
+# the lost-password command
+fresh()
+lost = browser(); go(lost, "get", "/api/me"); go(lost, "put", "/api/profiles/1", json={"new_password": "forgotten1"})
+script = os.path.join(APP, "reset_password.py")
+run = lambda *a: subprocess.run([sys.executable, script, "--db", A.DB_PATH, *a], capture_output=True, text=True)
+p0 = run(); p1 = run("--profile", "me")
+check(p0.returncode == 0 and "Me" in p0.stdout and "has a password" in p0.stdout, "the command lists the profiles")
+check(p1.returncode == 0 and "Nothing changed" in p1.stdout and q("SELECT password_hash FROM profiles")[0][0] is not None, "without --yes it only says what it would do")
+check(run("--profile", "nobody", "--yes").returncode != 0 and q("SELECT password_hash FROM profiles")[0][0] is not None, "an unknown name is refused")
+p2 = run("--profile", "ME", "--yes")
+check(p2.returncode == 0 and q("SELECT password_hash FROM profiles")[0][0] is None and q("SELECT COUNT(*) FROM sessions")[0][0] == 0
+      and go(browser(), "get", "/api/exercises")[0] == 200, "--yes removes the password, signs the profile out everywhere, and the app is open again")
 
 print()
 print("ALL PASSED" if not failures else f"{len(failures)} FAILED:\n  " + "\n  ".join(failures))

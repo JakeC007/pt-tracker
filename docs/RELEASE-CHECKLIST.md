@@ -47,6 +47,6 @@ it, so publish the app release first and keep the scripts compatible with it.
 
 ## Later
 
-- The database layout is at version 1. `init_db()` only sets `PRAGMA user_version` on a brand-new database, so the first time
-  the layout changes you need real migration code.
+- The database layout is at version 2 (profiles). `schema.migrate()` runs on every start and inside every restore. The next time
+  the layout changes, add a version 3 step there and a test that upgrades a hand-built version 2 database.
 - The app accepts any `Host` header. An opt-in host check would close a DNS-rebinding hole. Not needed for a first release.

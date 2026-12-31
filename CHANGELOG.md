@@ -11,6 +11,10 @@ Profiles.
 - The first profile is the admin. Only admins can manage profiles, download or restore backups, and rename, recolor or delete body parts.
 - The `history.csv` that `backup.py` writes has a last column naming the profile.
 - An older database or backup is upgraded automatically into one admin profile called "Me" that owns all the old history and the weekly goal.
+- `app/reset_password.py` removes a profile's password from inside the container, for a lost admin password.
+- Deleting a profile first saves a copy under "Earlier versions". A restore is prepared in a scratch copy and only then copied over the live database, gives up instead of hanging if the database is locked, and refuses backups that hide text in number columns or contain triggers or views. The restore confirmation says what happens to passwords.
+- A workout is saved only to the profile that started it, and the app says how many entries could not be saved.
+- The app shows a "Try again" button if the first load or the picker fails offline.
 
 ## 0.1.0
 

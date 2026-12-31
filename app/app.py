@@ -73,6 +73,7 @@ def identify():
     if not request.path.startswith("/api/"):
         return None
     g.profile = auth.session_profile(db(), g.token)
+    db().commit()  # a "last seen" update is final now; left open it would hold the write lock for the whole request
     if g.profile is None:
         only = db().execute("SELECT * FROM profiles ORDER BY id LIMIT 2").fetchall()
         if len(only) == 1 and not only[0]["password_hash"]:
@@ -267,10 +268,11 @@ def can_edit(row):
 
 
 def want_shared(data, current=None):
-    """The 'who can see this' choice from the request. Anything unrecognised keeps the current value,
-    or means shared for a new item (what the app did before profiles existed)."""
+    """The 'who can see this' choice from the request. When it is missing, an existing item keeps its value, and a
+    new one is shared if you are the only profile (what the app did before profiles existed) and personal otherwise,
+    so a page that was opened before a second profile was added can't publish something by accident."""
     if "shared" not in data:
-        return 1 if current is None else current
+        return (1 if profile_count() <= 1 else 0) if current is None else current
     return 1 if data.get("shared") else 0
 
 
@@ -648,6 +650,11 @@ def create_logs():
     Any logged exercise counts as a workout day. If workout_id was already saved, nothing is logged again,
     so a retry after a dropped connection (or a double tap) is always safe."""
     data = request.get_json(force=True, silent=True) or {}
+    claimed = num(data.get("profile_id"))
+    if claimed is not None and claimed != me()["id"]:
+        # The phone started this workout as someone else (another tab switched profile, or that profile was deleted).
+        return jsonify(error="This workout was started as a different profile, so it wasn't saved. "
+                             "Sign in as that profile to save it.", wrong_profile=True), 409
     try:
         # normalise: Python accepts "20261230", which would otherwise be stored as typed
         date = dt.date.fromisoformat(str(data.get("date") or dt.date.today().isoformat())[:10]).isoformat()
@@ -662,7 +669,7 @@ def create_logs():
             db().rollback()
             return jsonify(logged=0, duplicate=True), 200
     parts = body_part_map()
-    count = 0
+    count = skipped = 0
     for e in data.get("entries") or []:
         sets_done = num(e.get("sets_done"), 0, 99) or 0
         if sets_done < 1:
@@ -670,6 +677,7 @@ def create_logs():
         ex = db().execute(f"SELECT id, name FROM exercises e WHERE id = ? AND {visible('e')}",
                           (num(e.get("exercise_id")), me()["id"])).fetchone()
         if not ex:
+            skipped += 1  # made personal by someone else, or not visible to this profile, while the workout was running
             continue
         snapshot = [
             {"name": parts[pid]["name"], "color": parts[pid]["color"]}
@@ -683,7 +691,7 @@ def create_logs():
         )
         count += 1
     db().commit()
-    return jsonify(logged=count), 201
+    return jsonify(logged=count, skipped=skipped), 201
 
 
 @app.delete("/api/logs/<int:lid>")
@@ -811,8 +819,9 @@ def other_admin_exists(pid):
     return db().execute("SELECT 1 FROM profiles WHERE is_admin = 1 AND id != ?", (pid,)).fetchone() is not None
 
 
-def too_many_tries(profile_id):
-    wait = auth.retry_after(db(), profile_id)
+def start_attempt(profile_id):
+    """Count a password try before it is checked, or refuse it while a wait is running (None means go ahead)."""
+    wait = auth.begin_attempt(db(), profile_id)
     if not wait:
         return None
     return jsonify(error=f"Too many wrong passwords. Try again in {wait} seconds.", retry_after=wait), 429
@@ -839,8 +848,9 @@ def whoami():
 def list_profiles():
     """The picker's tiles: names only. This is public, like on Jellyfin, and never includes password hashes."""
     cur = db().execute("SELECT id, name, password_hash, is_admin FROM profiles ORDER BY name COLLATE NOCASE")
+    signed_in = g.profile is not None  # who is an admin is not shown to someone who hasn't picked a profile yet
     return jsonify([{"id": r["id"], "name": r["name"], "has_password": bool(r["password_hash"]),
-                     "is_admin": bool(r["is_admin"])} for r in cur])
+                     **({"is_admin": bool(r["is_admin"])} if signed_in else {})} for r in cur])
 
 
 @app.post("/api/login")
@@ -852,13 +862,11 @@ def login():
     if p["password_hash"]:
         if not data.get("password"):  # nothing was guessed, so it doesn't count as a wrong try
             return jsonify(error="Enter the password.", needs_password=True), 401
-        blocked = too_many_tries(p["id"])
+        blocked = start_attempt(p["id"])
         if blocked:
             return blocked
         if not auth.verify_password(data.get("password"), p["password_hash"]):
-            delay = auth.record_failure(db(), p["id"])
-            db().commit()
-            return jsonify(error="That password isn't right.", retry_after=delay), 401
+            return jsonify(error="That password isn't right.", retry_after=auth.attempt_delay(db(), p["id"])), 401
         auth.clear_failures(db(), p["id"])
     auth.end_session(db(), g.token)  # this browser is switching profile: drop its old session
     token = auth.start_session(db(), p["id"])
@@ -916,34 +924,36 @@ def update_profile(pid):
     else:
         name = target["name"]
 
+    new_password, remove = data.get("new_password"), bool(data.get("remove_password"))
+    changing_password = bool(new_password) or remove
+    if new_password:
+        problem = auth.password_problem(new_password)
+        if problem:
+            return jsonify(error=problem), 400
+    if "is_admin" in data and bool(data.get("is_admin")) != bool(target["is_admin"]) and not me()["is_admin"]:
+        return jsonify(error="Only an admin can change who is an admin."), 403
+
+    # Changing your own existing password asks for the current one. That try is counted before it is checked.
+    if changing_password and target["password_hash"] and is_self:
+        blocked = start_attempt(pid)
+        if blocked:
+            return blocked
+        if not auth.verify_password(data.get("current_password"), target["password_hash"]):
+            return jsonify(error="Your current password isn't right.", retry_after=auth.attempt_delay(db(), pid)), 401
+        auth.clear_failures(db(), pid)
+        db().commit()
+
+    # Take the write lock and look again, so "is there another admin" can't be raced by someone else's change.
+    db().execute("BEGIN IMMEDIATE")
+    target = db().execute("SELECT * FROM profiles WHERE id = ?", (pid,)).fetchone()
+    if target is None:
+        return jsonify(error="That profile isn't there any more."), 404
+    make_admin = target["is_admin"]
     if "is_admin" in data and bool(data.get("is_admin")) != bool(target["is_admin"]):
-        if not me()["is_admin"]:
-            return jsonify(error="Only an admin can change who is an admin."), 403
         if target["is_admin"] and not other_admin_exists(pid):
             return jsonify(error="There has to be at least one admin."), 400
         make_admin = 1 if data.get("is_admin") else 0
-    else:
-        make_admin = target["is_admin"]
-
-    new_hash, signed_out_elsewhere = target["password_hash"], False
-    new_password, remove = data.get("new_password"), bool(data.get("remove_password"))
-    if new_password or remove:
-        if target["password_hash"] and is_self:
-            blocked = too_many_tries(pid)
-            if blocked:
-                return blocked
-            if not auth.verify_password(data.get("current_password"), target["password_hash"]):
-                delay = auth.record_failure(db(), pid)
-                db().commit()
-                return jsonify(error="Your current password isn't right.", retry_after=delay), 401
-            auth.clear_failures(db(), pid)
-        if new_password:
-            problem = auth.password_problem(new_password)
-            if problem:
-                return jsonify(error=problem), 400
-            new_hash, signed_out_elsewhere = auth.hash_password(new_password), True
-        else:
-            new_hash = None
+    new_hash = auth.hash_password(new_password) if new_password else (None if remove else target["password_hash"])
 
     try:
         db().execute("UPDATE profiles SET name = ?, is_admin = ?, password_hash = ? WHERE id = ?",
@@ -951,8 +961,10 @@ def update_profile(pid):
     except sqlite3.IntegrityError:
         db().rollback()
         return jsonify(error=f'There is already a profile called "{name}".'), 400
-    if signed_out_elsewhere:  # a new password signs that profile out of every other browser
-        auth.end_other_sessions(db(), pid, keep_token=g.token if is_self else None)
+    if new_hash != target["password_hash"]:
+        auth.clear_failures(db(), pid)  # a reset must not leave the person waiting out the old wrong guesses
+        if new_password:  # a new password signs that profile out of every other browser
+            auth.end_other_sessions(db(), pid, keep_token=g.token if is_self else None)
     db().commit()
     return jsonify(ok=True)
 
@@ -960,6 +972,7 @@ def update_profile(pid):
 @app.delete("/api/profiles/<int:pid>")
 @admin_required
 def delete_profile(pid):
+    db().execute("BEGIN IMMEDIATE")
     target = db().execute("SELECT * FROM profiles WHERE id = ?", (pid,)).fetchone()
     if target is None:
         return jsonify(error="That profile isn't there any more."), 404
@@ -967,6 +980,8 @@ def delete_profile(pid):
         return jsonify(error="You can't delete the only profile."), 400
     if target["is_admin"] and not other_admin_exists(pid):
         return jsonify(error="You can't delete the only admin. Make someone else an admin first."), 400
+    # Deleting someone removes their history, so save a copy first, the same safety net a restore has (Earlier versions).
+    restore.save_restore_point(DB_PATH)
     # Their personal exercises and playlists go with them. Everything they shared stays for the others
     # (its creator becomes empty, so only an admin can change it). Their history and sign-ins are removed by the database.
     db().execute("DELETE FROM playlists WHERE created_by = ? AND shared = 0", (pid,))

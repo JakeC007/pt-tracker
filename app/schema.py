@@ -167,9 +167,12 @@ def migrate(conn):
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_history_profile ON history(profile_id, log_date)")
         admin_id = ensure_profiles(conn)
+        # History always has an owner, so this runs every time: the 0.1.0 code writes history without one if it is put
+        # back for a while and then upgraded again, and a database edited by hand can point at a profile that is gone.
+        conn.execute("UPDATE history SET profile_id = ? WHERE profile_id IS NULL "
+                     "OR profile_id NOT IN (SELECT id FROM profiles)", (admin_id,))
         if version < 2:
-            # Only on the way up: later, rows without an owner are starter items and must stay that way.
-            conn.execute("UPDATE history SET profile_id = ? WHERE profile_id IS NULL", (admin_id,))
+            # Only on the way up: later, exercises and playlists without an owner are starter items and must stay so.
             conn.execute("UPDATE exercises SET created_by = ? WHERE created_by IS NULL", (admin_id,))
             conn.execute("UPDATE playlists SET created_by = ? WHERE created_by IS NULL", (admin_id,))
         if version != SCHEMA_VERSION:
