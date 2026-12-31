@@ -63,6 +63,7 @@ try:
                 d.accept()
         page.on("dialog", on_dialog)
         text = lambda: page.inner_text("#view")
+        sets_label = lambda: page.locator(".sets").get_attribute("aria-label") if page.locator(".sets").count() else ""  # the row of set boxes, in words
         tap = lambda label: page.get_by_role("button", name=label, exact=True).first.click()
         today = dt.date.today().isoformat()
 
@@ -75,9 +76,9 @@ try:
         check(page.evaluate("estSeconds({sets: 3, per_side: true})") == 6 * 30, "estimated time for a tap-to-finish exercise is unchanged by sides")
         check(page.evaluate("estSeconds({sets: 2, hold_seconds: 30})") == 2 * 30 + 15, "a hold with no reps is still one hold per set")
         tap("Start")
-        check("Rep 1 of 3" in text() and "Set 1 of 2" in text() and page.inner_text("#clock") == "0:04", "set 1 starts on rep 1 of 3 with a 0:04 countdown")
+        check("Rep 1 of 3" in text() and sets_label() == "Set 1 of 2" and page.inner_text("#clock") == "4", "set 1 starts on rep 1 of 3 with a 4 countdown")
         page.clock.run_for(4400)
-        check("Rep 2 of 3" in text() and page.inner_text("#clock") == "0:04", f"after the first hold the next rep starts (0:04) {page.inner_text('#clock')}")
+        check("Rep 2 of 3" in text() and page.inner_text("#clock") == "4", f"after the first hold the next rep starts (4) {page.inner_text('#clock')}")
         tap("Pause")
         check("Rep 2 of 3" in text(), "pausing keeps the rep number")
         page.clock.run_for(10000)
@@ -92,9 +93,9 @@ try:
         beeps = page.evaluate("window.__beeps")
         check(beeps.count(700) == 3, f"3-2-1 beeps only on the last rep of the set, not every rep ({beeps.count(700)})")
         page.clock.run_for(700)
-        check("Rest" in text() and page.inner_text("#clock") == "0:15", "rest after the set is over")
+        check("Rest" in text() and page.inner_text("#clock") == "15", "rest after the set is over")
         page.clock.run_for(15300)
-        check("Set 2 of 2" in text() and "Rep 1 of 3" in text(), "set 2 begins at rep 1")
+        check(sets_label() == "Set 2 of 2" and "Rep 1 of 3" in text(), "set 2 begins at rep 1")
         page.clock.fast_forward(9000)   # the phone slept through two reps
         check("Rep 3 of 3" in text(), f"after the phone sleeps through two reps it catches up to rep 3 ({text()[:40]!r})")
         page.clock.run_for(2600)
@@ -107,7 +108,7 @@ try:
         page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week"); page.goto(f"{BASE}/#/run/{pl_rep}"); page.wait_for_selector(".runner")
         check("2 sets, 4 s hold" in text() and "hold each" not in text(), "no reps: summary is the plain per-set hold")
         tap("Start")
-        check(page.locator("#repline").count() == 0 and page.inner_text("#clock") == "0:04", "no reps: no rep counter, one countdown per set")
+        check(page.locator("#repline").count() == 0 and page.inner_text("#clock") == "4", "no reps: no rep counter, one countdown per set")
         call("PUT", f"/api/exercises/{rep}", {"name": "Rep hold", "sets": 2, "reps": 3, "hold_seconds": 4, "parts": [parts["Legs"]]})
 
         # the form explains it

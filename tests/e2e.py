@@ -60,6 +60,7 @@ try:
         page.clock.install(); page.clock.pause_at(dt.datetime.now() + dt.timedelta(seconds=2))
         shot = lambda n: (time.sleep(.5), page.screenshot(path=os.path.join(SHOTS, n + ".png"))) if SHOTS else None
         text = lambda: page.inner_text("#view")
+        sets_label = lambda: page.locator(".sets").get_attribute("aria-label") if page.locator(".sets").count() else ""  # the row of set boxes, in words
         tap = lambda label: page.get_by_role("button", name=label, exact=True).first.click() if page.get_by_role("button", name=label, exact=True).count() else page.get_by_text(label, exact=True).first.click()
 
         page.goto(f"{BASE}/#/run/{pl}")
@@ -71,7 +72,7 @@ try:
         # reps + per side: 2 sets x (Left, Right), Done button, no timer
         seen = []
         for _ in range(4):
-            t = text(); seen.append(("Left side" in t, "Right side" in t, "Set 1 of 2" in t or "Set 2 of 2" in t, "20" in t))
+            t = text(); seen.append(("Left side" in t, "Right side" in t, sets_label() in ("Set 1 of 2", "Set 2 of 2"), "20" in t))
             check("Done with set" in t and page.locator("#clock").count() == 0, "reps exercise: Done button, no timer")
             if len(seen) == 1: shot("2_reps")
             if len(seen) == 1: check(page.evaluate("document.documentElement.scrollHeight <= window.innerHeight"), "runner fits the phone screen without scrolling")
@@ -83,7 +84,7 @@ try:
         tap("Start")
         mvp = []
         for _ in range(6):
-            t = text(); mvp.append(("Left side" in t, f"Set {len(mvp) // 2 + 1} of 3" in t))
+            t = text(); mvp.append(("Left side" in t, sets_label() == f"Set {len(mvp) // 2 + 1} of 3"))
             check("Done" in t and page.locator("#clock").count() == 0, "bare exercise: just a Done button, no timer")
             tap("Done")
         check(mvp == [(True, True), (False, True), (True, True), (False, True), (True, True), (False, True)], f"Echo stretch: Left, Right x 3 sets {mvp}")
@@ -99,16 +100,16 @@ try:
 
         # hold timer: 2 sets x 5s with 15s rest between
         tap("Start")
-        check(page.inner_text("#clock") == "0:05" and "Set 1 of 2" in text(), "hold countdown starts at 0:05")
-        page.clock.run_for(2000); check(page.inner_text("#clock") == "0:03", "countdown ticks down (0:03)")
+        check(page.inner_text("#clock") == "5" and sets_label() == "Set 1 of 2", "hold countdown starts at 5")
+        page.clock.run_for(2000); check(page.inner_text("#clock") == "3", "countdown ticks down (3)")
         shot("4_hold")
         page.clock.run_for(3400)
-        check("Rest" in text() and page.inner_text("#clock") == "0:15", "rest of 15 s after hold set")
+        check("Rest" in text() and page.inner_text("#clock") == "15", "rest of 15 s after hold set")
         shot("5_rest")
         page.clock.run_for(1000); tap("Pause"); a = page.inner_text("#clock"); page.clock.run_for(5000)
         check(page.inner_text("#clock") == a, "pause freezes the clock"); tap("Resume")
         page.clock.run_for(14400)
-        check("Set 2 of 2" in text() and page.inner_text("#clock") == "0:05", "second hold set starts after rest")
+        check(sets_label() == "Set 2 of 2" and page.inner_text("#clock") == "5", "second hold set starts after rest")
         page.clock.run_for(5400)
         check("Papa twist" in text() and "Next" in text(), "after last set goes to Next screen (no rest)")
 

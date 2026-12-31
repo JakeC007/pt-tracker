@@ -41,7 +41,8 @@ const pad = (n) => String(n).padStart(2, "0");
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const fmtClock = (s) => `${Math.floor(s / 60)}:${pad(s % 60)}`;
+const fmtClock = (s) => (s < 60 ? String(s) : `${Math.floor(s / 60)}:${pad(s % 60)}`); // "18", then "1:05"
+const clockChars = (t) => t.replace(":", "").length + (t.includes(":") ? 0.5 : 0); // how wide the big number is, for sizing it
 const fmtDate = (s) => parseYmd(s).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
 const secs = (s) => (s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? " " + (s % 60) + " s" : ""}` : `${s} s`);
@@ -900,6 +901,12 @@ async function viewProfile() {
    Steps: for each exercise a "next" screen, then its runs. A run is one set (or one side of a set).
    Timed runs get a REST_SECONDS rest before the next run of the same exercise. */
 let runner = null;
+/* Each playlist is a sheet of its own coloured paper. Going by id keeps a playlist's colour when others come and go. */
+const PAPERS = ["pink", "green", "blue"];
+const paperOf = (p) => PAPERS[p.id % PAPERS.length];
+/* Ticks drawn in pen: three slightly different strokes, so a row of them doesn't look stamped. */
+const TICK_PATHS = ["M4 17c4 2 6 6 8 10C15 17 21 9 29 3", "M5 15c3 3 6 7 7 12C16 16 22 8 30 5", "M3 16c5 1 7 6 9 10C14 18 19 10 27 2"];
+const tickSvg = (i) => `<svg class="tick" viewBox="0 0 32 32" aria-hidden="true"><path d="${TICK_PATHS[i % TICK_PATHS.length]}"/></svg>`;
 function buildSteps(items) {
   const steps = [];
   items.forEach((ex, exIdx) => {
@@ -926,7 +933,8 @@ async function viewRun(id) {
     workoutId: uuid(), date: ymd(new Date()),
   });
   document.body.classList.add("running");
-  cleanup = () => { clearInterval(R.timer); unlockScreen(); releaseAudio(); runner = null; };
+  document.body.dataset.paper = paperOf(p);
+  cleanup = () => { clearInterval(R.timer); unlockScreen(); releaseAudio(); runner = null; delete document.body.dataset.paper; };
 
   const cur = () => R.steps[R.i];
   const remainingSec = () => Math.max(0, Math.ceil((R.paused ? R.remMs : R.endAt - Date.now()) / 1000));
@@ -1018,16 +1026,40 @@ async function viewRun(id) {
     if (left !== R.remaining) {
       R.remaining = left;
       if (left > 0 && left <= 3 && R.rep === reps && R.lastBeep !== left) { R.lastBeep = left; beep(700, 80, 0.2); }
-      const clock = document.getElementById("clock");
-      if (clock) clock.textContent = fmtClock(left);
+      paintClock(left, s.kind === "rest");
     }
   };
   R.tick = tick;
 
+  /* The top of every screen: which exercise this is, and a row of boxes ticked in pen for the ones you have done.
+     Past eight exercises the boxes would not fit beside the words, so it becomes a thin bar. */
   const segments = () => {
-    const now = cur().exIdx;
-    return `<div class="segs" role="progressbar" aria-valuemin="0" aria-valuemax="${p.items.length}" aria-valuenow="${now}" aria-label="Exercise ${now + 1} of ${p.items.length}">
-      ${p.items.map((_, i) => `<span class="seg ${i < now ? "done" : i === now ? "now" : ""}"></span>`).join("")}</div>`;
+    const now = cur().exIdx, n = p.items.length;
+    const label = `<span>Exercise ${now + 1} of ${n}</span>`;
+    if (n > 8) return `<div class="prog">${label}<div class="segs" aria-hidden="true">${p.items.map((_, i) => `<span class="seg ${i < now ? "done" : i === now ? "now" : ""}"></span>`).join("")}</div></div>`;
+    return `<div class="prog">${label}<ol class="ticks" aria-hidden="true">${p.items.map((_, i) => `<li class="box${i === now ? " on" : ""}">${i < now ? tickSvg(i) : ""}</li>`).join("")}</ol></div>`;
+  };
+  /* Sets as boxes, ticked as you finish them. The screen-reader label says where you are in words. */
+  const setsRow = (s) => {
+    if (!(s.sets > 1)) return "";
+    const boxes = Array.from({ length: s.sets }, (_, i) => {
+      const n = i + 1;
+      return `<li${n === s.set ? ' class="on" aria-current="step"' : ""}><span class="box">${n < s.set ? tickSvg(i) : ""}</span>${s.sets <= 4 ? `Set ${n}` : n}</li>`;
+    }).join("");
+    return `<ol class="sets" aria-label="Set ${s.set} of ${s.sets}">${boxes}</ol>`;
+  };
+  const unitText = (secs, rest) => (R.paused ? "paused" : secs >= 60 ? (rest ? "of rest" : "to go") : `${secs === 1 ? "second" : "seconds"} ${rest ? "of rest" : "to go"}`);
+  const clockHtml = (secs, rest) => {
+    const t = fmtClock(secs);
+    return `<div class="readout"><div class="clock" id="clock" role="timer" style="--chars:${clockChars(t)}"${t.includes(":") ? " data-m" : ""}>${t}</div><div class="unit" id="unit">${unitText(secs, rest)}</div></div>`;
+  };
+  const paintClock = (secs, rest) => {
+    const el = document.getElementById("clock");
+    if (!el) return;
+    const t = fmtClock(secs);
+    el.textContent = t; el.style.setProperty("--chars", clockChars(t)); el.toggleAttribute("data-m", t.includes(":"));
+    const u = document.getElementById("unit");
+    if (u) u.textContent = unitText(secs, rest);
   };
   const noteHtml = (ex) => (ex.notes ? `<div class="note">${esc(ex.notes)}</div>` : "");
   const endBtn = '<button id="quit"><span>End workout</span></button>';
@@ -1042,13 +1074,13 @@ async function viewRun(id) {
     const first = s.exIdx === 0;
     const warn = first && !wakeLockAvailable()
       ? '<p class="hint-line">This page can\'t keep your screen on. Set Auto-Lock to Never while you work out, or open the app over HTTPS.</p>' : "";
-    $view.innerHTML = `<div class="runner">
-      ${segments()}
-      <div style="margin:auto 0">
-        <p class="date-line" style="color:inherit;opacity:.7">${first ? esc(p.name) + ". " : ""}Next, exercise ${s.exIdx + 1} of ${p.items.length}</p>
-        <h1>${esc(ex.name)}</h1>
+    $view.innerHTML = `<div class="runner ready">
+      <div class="info">
+        ${segments()}
+        <p class="kicker">${first ? esc(p.name) + ". " : ""}Next</p>
+        <h1 class="name">${esc(ex.name)}</h1>
         <p class="facts">${esc(exSummary(ex))}</p>
-        ${ex.notes ? `<div class="note">${esc(ex.notes)}</div>` : ""}
+        ${noteHtml(ex)}
         ${partChips(ex.parts, bp.parts).replace(/class="chip"/g, 'class="chip" style="color:inherit;opacity:.85"')}
         ${warn}
       </div>
@@ -1066,29 +1098,30 @@ async function viewRun(id) {
   const drawWork = (s) => {
     const ex = p.items[s.exIdx], k = kindOf(ex);
     setPhase("work");
-    const phase = s.sets > 1 ? `Set ${s.set} of ${s.sets}` : "Go";
     const facts = [(k === "duration" || (k === "hold" && s.reps <= 1)) && ex.reps != null ? `${repsText(ex)} reps` : "", weightText(ex)].filter(Boolean).join(", ");
     let centre, primary;
     if (s.dur > 0) {
       R.remaining = remainingSec();
-      centre = `<div class="clock" id="clock">${fmtClock(R.remaining)}</div>`;
-      primary = `<button class="wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>`;
+      centre = clockHtml(R.remaining, false);
+      primary = `<button class="solid wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>`;
     } else if (k === "reps") {
-      centre = `<div class="target">${esc(repsText(ex))}<small>${ex.reps === 1 && !ex.reps_max ? "rep" : "reps"}${weightText(ex) ? ", " + esc(weightText(ex)) : ""}</small></div>`;
+      const shown = repsText(ex);
+      centre = `<div class="readout"><div class="target" style="--chars:${shown.length}">${esc(shown)}</div>
+        <div class="unit">${ex.reps === 1 && !ex.reps_max ? "rep" : "reps"}${weightText(ex) ? ", " + esc(weightText(ex)) : ""}</div></div>`;
       primary = '<button class="solid wide" id="done"><span>Done with set</span></button>';
     } else {
-      centre = '<div style="margin:auto 0"></div>';
+      centre = '<div class="readout"></div>';
       primary = '<button class="solid wide" id="done"><span>Done</span></button>';
     }
     $view.innerHTML = `<div class="runner">
-      ${segments()}
-      <div class="phase">${phase}</div>
-      <div class="name">${esc(ex.name)}</div>
-      ${s.side ? `<div class="side">${s.side}</div>` : ""}
-      ${s.reps > 1 ? `<div class="repline" id="repline">Rep ${R.rep} of ${s.reps}</div>` : ""}
+      <div class="info">
+        ${segments()}
+        <h1 class="name">${esc(ex.name)}</h1>
+        ${s.side ? `<p class="side">${s.side}</p>` : ""}
+        ${s.reps > 1 ? `<p class="repline" id="repline">Rep ${R.rep} of ${s.reps}</p>` : ""}
+      </div>
       ${centre}
-      ${facts && k !== "reps" ? `<p class="facts">${esc(facts)}</p>` : ""}
-      ${noteHtml(ex)}
+      <div class="mid">${setsRow(s)}${facts && k !== "reps" ? `<p class="facts">${esc(facts)}</p>` : ""}${noteHtml(ex)}</div>
       <div class="controls">${primary}<button id="skipex"><span>Skip exercise</span></button>${endBtn}</div></div>`;
     document.getElementById("done")?.addEventListener("click", completeStep);
     document.getElementById("pause")?.addEventListener("click", togglePause);
@@ -1100,16 +1133,17 @@ async function viewRun(id) {
     setPhase("rest");
     R.remaining = remainingSec();
     const switching = u.side === "Right side"; // left just finished, same set
-    const upText = `${u.side ? u.side + ", " : ""}${u.sets > 1 ? `set ${u.set} of ${u.sets}` : "next"}`;
+    const upText = [u.side, u.sets > 1 ? `set ${u.set} of ${u.sets}` : ""].filter(Boolean).join(", ");
     $view.innerHTML = `<div class="runner">
-      ${segments()}
-      <div class="phase">Rest</div>
-      <div class="name">${switching ? "Switch sides" : "Catch your breath"}</div>
-      <div class="clock" id="clock">${fmtClock(R.remaining)}</div>
-      <p class="facts">Up next: ${esc(ex.name)}, ${esc(upText)}</p>
-      <div class="controls"><button class="wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>
-        <button id="skiprest"><span>Skip rest</span></button><button id="skipex"><span>Skip exercise</span></button>
-        <button class="wide" id="quit"><span>End workout</span></button></div></div>`;
+      <div class="info">
+        ${segments()}
+        <h1 class="rest-h">Rest</h1>
+        <p class="rest-sub">${switching ? "Switch sides" : "Catch your breath"}</p>
+      </div>
+      ${clockHtml(R.remaining, true)}
+      <div class="mid"><div class="next">Next<b>${esc(ex.name)}</b>${esc(upText)}</div></div>
+      <div class="controls"><button class="solid wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>
+        <button id="skiprest"><span>Skip rest</span></button>${endBtn}</div></div>`;
     document.getElementById("pause").onclick = togglePause;
     document.getElementById("skiprest").onclick = completeStep;
     bindCommon();

@@ -14,7 +14,7 @@ It is built for a phone. Open it in the browser, then add it to your home screen
 
 You see your therapist, who gives you exercises. You add them on the Exercises page (sets, reps, a hold or a timed set, and whether you do each side), put them in a playlist, and run the playlist at home.
 
-The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. It tries to keep the screen on while you work out (see the HTTPS note below).
+The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. The number is big enough to read from a phone propped on the floor, and turning the phone on its side gives it the left half of the screen. Each playlist has its own paper colour, finished sets are ticked off, and rest is a gold page. It tries to keep the screen on while you work out (see the HTTPS note below).
 
 The Today page shows your week, your streak and a weekly goal you can change. Each day you did something gets one mark, coloured by body part. One exercise and ten look the same. Tap a day to open it in History. You can export your history as a CSV file.
 
@@ -128,6 +128,7 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/e2e_landing.py
     python tests/e2e_polish.py
     python tests/e2e_profiles.py
+    python tests/e2e_runscreen.py
     python tests/test_backup.py
     python tests/test_restore.py
     python tests/test_hardening.py
@@ -145,6 +146,6 @@ Claude Code, Anthropic's coding assistant, wrote most of the code, and I directe
 
 ## Licence
 
-PT Tracker is free software under the [GNU General Public License v3.0](LICENSE). The two bundled fonts have their own licence files (SIL Open Font License) next to them in `app/static/fonts/`, and the installer scripts follow community-scripts' MIT-licensed templates, with their credit line kept in the file headers.
+PT Tracker is free software under the [GNU General Public License v3.0](LICENSE). The bundled fonts have their own licence files (SIL Open Font License) next to them in `app/static/fonts/`, and the installer scripts follow community-scripts' MIT-licensed templates, with their credit line kept in the file headers.
 
 PT Tracker is not affiliated with or endorsed by Proxmox, Tailscale or community-scripts.

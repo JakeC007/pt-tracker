@@ -153,41 +153,133 @@ button.cell:hover:not(:disabled) { background: var(--track); color: inherit; }
 .day-group { margin-top: 1.2rem; }
 .day-group > b { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
 
-/* ---------- session runner ---------- */
-.runner {
-  min-height: 100dvh; display: flex; flex-direction: column; padding: 1.1rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom));
-  max-width: 40rem; margin: 0 auto;
+/* ---------- session runner: the Handout look ----------
+   The workout screen is a sheet of coloured copy paper. What was printed is black, what you have done is ticked in
+   blue pen, and rest is a full page of goldenrod. The paper colour follows the playlist (see paperOf in app.js). */
+:root {
+  --hp-ink: #000; --hp-pen: #1a3fb0; --hp-gold: #f2b632; --hp-ongold: #000;
+  --hp-white: #fff; --hp-pink: #f8cdd6; --hp-green: #cbe8c6; --hp-blue: #c8e1f4;
+  --slab: "Rokkitt", Rockwell, "Roboto Slab", Georgia, serif;
+  --vh: 1vh;
 }
-body.running { transition: background-color .25s; }
-body.phase-work { background: var(--on-white); color: #fff; }
-body.phase-rest { background: var(--yellow); color: #12202b; }
-body.phase-ready { background: var(--ink); color: var(--paper); }
-body.phase-paused { filter: saturate(.25); }
-.runner .segs { display: flex; gap: 3px; margin-bottom: 1.1rem; }
-.runner .gap { width: 8px; flex-shrink: 0; }
+@supports (height: 1dvh) { :root { --vh: 1dvh; } }
+@media (prefers-color-scheme: dark) {
+  :root { --hp-ink: #f2f1ec; --hp-pen: #a9beff; --hp-gold: #cda02f; --hp-white: #1e1e20; --hp-pink: #3b1f27; --hp-green: #1b3322; --hp-blue: #182e40; }
+}
+body.running { --sheet: var(--hp-white); --rink: var(--hp-ink); --rpen: var(--hp-pen);
+  background: var(--sheet); color: var(--rink); transition: background-color .25s; }
+body.running[data-paper="pink"] { --sheet: var(--hp-pink); }
+body.running[data-paper="green"] { --sheet: var(--hp-green); }
+body.running[data-paper="blue"] { --sheet: var(--hp-blue); }
+body.running.phase-rest, body.running.phase-rest[data-paper] { --sheet: var(--hp-gold); --rink: var(--hp-ongold); --rpen: var(--hp-ongold); }
+body.phase-paused .runner .clock { opacity: .4; } /* paused: the number fades and the caption says so (a filter on body would leave the page colour alone) */
+
+.runner { min-height: 100dvh; display: flex; flex-direction: column; max-width: 40rem; margin: 0 auto;
+  padding: max(1.1rem, env(safe-area-inset-top)) 1.25rem calc(1.25rem + env(safe-area-inset-bottom)); }
+.runner h1 { font: 700 clamp(2rem, 9vw, 2.35rem)/1.08 var(--slab); letter-spacing: -.01em; margin: .85rem 0 0; text-wrap: balance; overflow-wrap: anywhere; }
+.runner .info { display: flex; flex-direction: column; }
+.runner .prog { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; font-weight: 700; }
+.runner .prog > span { white-space: nowrap; }
+.runner .ticks { display: flex; gap: .3rem; margin: 0 0 0 auto; padding: 0; list-style: none; }
+.runner .box { flex: none; width: 2.1rem; height: 2.1rem; border: 2.5px solid currentColor; border-radius: 2px; display: grid; place-items: center; }
+.runner .ticks .box { width: 1.6rem; height: 1.6rem; border-width: 2px; }
+.runner .ticks .on { border-width: 5px; }
+.runner .tick { width: 1.8rem; height: 1.8rem; overflow: visible; fill: none; stroke: var(--rpen); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; }
+.runner .ticks .tick { width: 1.3rem; height: 1.3rem; }
+.runner .segs { flex: 1; display: flex; gap: 3px; margin: 0; }
 .runner .seg { flex: 1; height: 8px; border-radius: 99px; background: currentColor; opacity: .22; }
 .runner .seg.done { opacity: 1; }
 .runner .seg.now { opacity: .6; }
-.runner .phase { font: 600 1.5rem/1 var(--display); letter-spacing: .04em; }
-.runner .name { font: 700 clamp(2.4rem, 10vw, 3.4rem)/1 var(--display); margin: .4rem 0 0; }
-.runner .clock {
-  font: 700 clamp(8rem, 42vw, 15rem)/.9 var(--display); font-variant-numeric: tabular-nums;
-  margin: auto 0; padding: 1rem 0; letter-spacing: -.01em;
-}
-.runner .clock small { font-size: .35em; font-weight: 600; letter-spacing: 0; margin-left: .15em; }
-.runner .detail { font-size: 1.2rem; margin: 0 0 .6rem; }
+.runner .side { align-self: flex-start; margin: .75rem 0 0; font: 700 1.6rem/1 var(--slab); padding: .5rem .75rem; border: 3px solid currentColor; border-radius: 2px; }
+.runner .repline { margin: .7rem 0 0; font: 700 1.35rem/1 var(--slab); }
+
+/* the big number: seconds under a minute ("18"), minutes and seconds after that ("1:05"); --chars keeps a long one on the screen */
+.runner .readout { margin: auto 0; padding: 1rem 0 .6rem; display: flex; flex-direction: column; align-items: center; }
+.runner .clock, .runner .target {
+  font: 700 min(17rem, calc(33 * var(--vh)), calc((100vw - 2.5rem) / (var(--chars, 2) * .62)))/.85 var(--slab);
+  letter-spacing: -.05em; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
+.runner .clock[data-m] { letter-spacing: -.01em; } /* "1:30": the colon needs room */
+.runner .unit { margin-top: .9rem; font-size: 1.25rem; text-align: center; }
+.runner .sets { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem 1rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.runner .sets li { display: flex; align-items: center; gap: .45rem; font-weight: 700; }
+.runner .sets .on .box { border-width: 6px; }
+.runner .facts { font-size: 1.2rem; margin: 0 0 .8rem; text-align: center; }
 .runner .note { border-left: 4px solid currentColor; padding: .2rem 0 .2rem .8rem; margin: .2rem 0 1rem; }
-.runner .controls { display: grid; gap: .7rem; grid-template-columns: 1fr 1fr; margin-top: .5rem; }
+.runner .hint-line { opacity: .8; font-size: .95rem; margin: .2rem 0 .6rem; }
+
+.runner .controls { display: grid; gap: .65rem; grid-template-columns: 1fr 1fr; }
 .runner .controls .wide { grid-column: 1 / -1; }
-.runner button, .runner .btn { border-color: currentColor; color: inherit; min-height: 3.6rem; font-size: 1.1rem; }
-.runner button, .runner .btn { background: transparent; }
-.runner button:hover:not(:disabled), .runner .btn:hover { background: transparent; color: inherit; opacity: .8; }
-.runner button.solid, .runner button.solid:hover:not(:disabled) { background: currentColor; }
-.runner button.solid span { color: var(--on-white); }
-body.phase-rest .runner button.solid span { color: var(--yellow); }
-body.phase-ready .runner button.solid span { color: var(--ink); }
-.runner button.solid { font-size: 1.25rem; min-height: 4.2rem; }
+.runner button, .runner .btn { min-height: 3.5rem; padding: .5rem 1rem; border: 2.5px solid currentColor; border-radius: 4px;
+  background: none; color: inherit; font-size: 1.1rem; }
+.runner button:hover:not(:disabled), .runner .btn:hover { background: none; color: inherit; opacity: .8; }
+.runner button.solid, .runner button.solid:hover:not(:disabled) { background: var(--rink); opacity: 1; }
+.runner button.solid span { color: var(--sheet); }
+.runner button.solid.wide { min-height: 4.25rem; font-size: 1.35rem; }
+
+/* rest: a full page of gold, with what comes next ruled off underneath */
+.runner .rest-h { font: 700 clamp(3.4rem, 19vw, 4.75rem)/1 var(--slab); margin: 1.1rem 0 0; }
+.runner .rest-sub { font: 700 1.9rem/1.1 var(--slab); margin: .4rem 0 0; }
+.runner .next { border: solid currentColor; border-width: 2.5px 0; padding: .75rem 0; margin-bottom: 1.1rem; }
+.runner .next b { display: block; font: 700 1.4rem/1.15 var(--slab); }
+/* before you start an exercise: name it, then what it is, with the controls under your thumb */
+.runner .kicker { margin: auto 0 0; padding-top: 1.2rem; font-weight: 700; }
+.runner.ready .info > :last-child { margin-bottom: auto; } /* with the kicker's auto margin, this centres the exercise between the top row and the buttons */
+.runner.ready .info { flex: 1; }
+.runner.ready h1 { font-size: clamp(2.6rem, 11vw, 3.4rem); margin-top: .3rem; }
+.runner.ready .facts { text-align: left; margin-top: .6rem; }
+.runner.ready .controls { margin-top: 1.2rem; }
 .done-screen { padding-top: 3rem; }
+
+/* a short phone (SE, or the keyboard up): keep every button on the screen */
+@media (max-height: 700px) and (orientation: portrait) {
+  .runner h1 { font-size: 1.75rem; margin-top: .5rem; }
+  .runner .side { font-size: 1.25rem; padding: .35rem .6rem; margin-top: .5rem; }
+  .runner .readout { padding: .6rem 0 .3rem; }
+  .runner .clock, .runner .target { font-size: min(14.4rem, calc(28 * var(--vh)), calc((100vw - 2.5rem) / (var(--chars, 2) * .62))); }
+  .runner .unit { font-size: 1.05rem; margin-top: .5rem; }
+  .runner .sets { margin-bottom: .6rem; }
+  .runner .controls { gap: .5rem; }
+  .runner button, .runner .btn { min-height: 3rem; }
+  .runner button.solid.wide { min-height: 3.5rem; }
+  .runner .rest-h { font-size: 3.25rem; margin-top: .5rem; }
+  .runner .rest-sub { font-size: 1.45rem; }
+  .runner .next { margin-bottom: .6rem; padding: .4rem 0; }
+}
+/* the smallest screens (an old iPhone SE is 568 tall) */
+@media (max-height: 600px) and (orientation: portrait) {
+  .runner { padding-top: .6rem; padding-bottom: calc(.8rem + env(safe-area-inset-bottom)); }
+  .runner .prog { min-height: 2.25rem; }
+  .runner h1 { font-size: 1.55rem; margin-top: .3rem; }
+  .runner .readout { padding: .3rem 0; }
+  .runner .clock, .runner .target { font-size: min(12rem, calc(25 * var(--vh)), calc((100vw - 2.5rem) / (var(--chars, 2) * .62))); }
+  .runner .rest-h { font-size: 2.6rem; margin-top: .2rem; }
+  .runner .rest-sub { font-size: 1.2rem; }
+  .runner .next b { font-size: 1.2rem; }
+  .runner button, .runner .btn { min-height: 2.75rem; }
+  .runner button.solid.wide { min-height: 3.25rem; }
+}
+/* phone on its side (propped on the floor): the number gets the left half, everything else the right */
+@media (orientation: landscape) and (max-height: 500px) {
+  .runner { display: grid; max-width: none; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto; column-gap: 1.6rem;
+    padding: .7rem max(1.25rem, env(safe-area-inset-right)) .8rem max(1.25rem, env(safe-area-inset-left)); }
+  .runner .readout { grid-column: 1; grid-row: 1 / 4; margin: 0; padding: 0; justify-content: center; }
+  .runner .clock, .runner .target { font-size: min(18rem, calc(72 * var(--vh)), calc((52vw) / (var(--chars, 2) * .62))); }
+  .runner .info { grid-column: 2; grid-row: 1; }
+  .runner .mid { grid-column: 2; grid-row: 2; align-self: end; }
+  .runner .controls { grid-column: 2; grid-row: 3; align-self: end; gap: .5rem; }
+  .runner h1 { font-size: 1.6rem; margin-top: .2rem; }
+  .runner .side { font-size: 1.2rem; padding: .3rem .6rem; margin-top: .4rem; }
+  .runner .unit { font-size: 1.05rem; margin-top: .3rem; }
+  .runner .sets { justify-content: flex-start; margin-bottom: .5rem; }
+  .runner .facts { text-align: left; margin-bottom: .4rem; font-size: 1.05rem; }
+  .runner button, .runner .btn { min-height: 2.9rem; }
+  .runner button.solid.wide { min-height: 3.3rem; }
+  .runner .rest-h { font-size: 2.6rem; margin-top: .2rem; }
+  .runner .rest-sub { font-size: 1.3rem; }
+  .runner.ready .info { grid-column: 1; grid-row: 1 / 4; }
+  .runner.ready .controls { grid-column: 2; grid-row: 3; }
+  .runner .kicker { padding-top: .5rem; }
+}
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
@@ -209,15 +301,6 @@ body.phase-ready .runner button.solid span { color: var(--ink); }
 .check-line { display: flex; align-items: center; gap: .6rem; font-weight: 700; margin: .2rem 0 .9rem; }
 .check-line input { width: 1.4rem; height: 1.4rem; min-height: 0; accent-color: var(--blue); }
 .error { color: var(--red); font-weight: 700; margin: .4rem 0; }
-
-/* ---------- runner extras ---------- */
-.runner .side { display: inline-block; font: 700 1.6rem/1 var(--display); padding: .35rem .7rem; border: 3px solid currentColor;
-  border-radius: 8px; margin-top: .6rem; align-self: flex-start; }
-.runner .target { font: 700 clamp(5rem, 28vw, 9rem)/.95 var(--display); margin: auto 0; padding: 1rem 0; }
-.runner .target small { display: block; font-size: .28em; font-weight: 600; margin-top: .3rem; }
-.runner .facts { font-size: 1.2rem; margin: 0 0 .8rem; }
-.runner .repline { font: 600 1.7rem/1 var(--display); letter-spacing: .03em; margin-top: .7rem; }
-.runner .hint-line { opacity: .75; font-size: .95rem; margin: .2rem 0 .6rem; }
 
 /* the runner owns the whole screen: no page padding, so the controls never fall below the fold */
 body.running main { padding: 0; max-width: none; }
@@ -268,3 +351,12 @@ details.person[open] summary::after { content: "Close"; }
 details.person summary .avatar, details.person summary .muted, details.person summary::after { flex: none; }
 .person-body { padding: .3rem 0 1.1rem 2.6rem; }
 .part-row span { flex: 1; }
+@media (orientation: landscape) and (max-height: 420px) {
+  .runner .rest-h { font-size: 2.1rem; }
+  .runner .rest-sub { font-size: 1.1rem; margin-top: .1rem; }
+  .runner .next { padding: .35rem 0; margin-bottom: .5rem; }
+  .runner .next b { font-size: 1.15rem; }
+  .runner .prog { min-height: 2.4rem; }
+  .runner button, .runner .btn { min-height: 2.75rem; }
+  .runner button.solid.wide { min-height: 3rem; }
+}
