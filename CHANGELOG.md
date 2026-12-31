@@ -15,6 +15,8 @@ Profiles.
 - Deleting a profile first saves a copy under "Earlier versions". A restore is prepared in a scratch copy and only then copied over the live database, gives up instead of hanging if the database is locked, and refuses backups that hide text in number columns or contain triggers or views. The restore confirmation says what happens to passwords.
 - A workout is saved only to the profile that started it, and the app says how many entries could not be saved.
 - The app shows a "Try again" button if the first load or the picker fails offline.
+- A page that was open as one profile can't quietly act as another. If a second tab or device switches the browser to someone else, or deletes your profile, the next tap is refused and the page reloads as whoever you are now, and says so.
+- Names that differ only by the case of a letter like É are the same name. A long name with no spaces wraps instead of pushing the page sideways. A double tap on Add profile adds one profile. Log says so when nothing was logged.
 
 ## 0.1.0
 

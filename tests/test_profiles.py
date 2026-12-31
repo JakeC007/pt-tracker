@@ -280,11 +280,13 @@ c = browser()
 st, body, _ = go(c, "post", "/api/login", json={"profile_id": sam_id})
 check(st == 401 and body["needs_password"] is True and q("SELECT COUNT(*) FROM login_failures")[0][0] == 0,
       "signing in without a password fails, and isn't counted as a wrong guess")
-for i in range(1, 6):
+for i in range(1, 5):
     st, body, _ = go(c, "post", "/api/login", json={"profile_id": sam_id, "password": f"wrong{i}"})
-check(st == 401 and body["retry_after"] == 0, "five wrong tries in a row are answered normally")
+    check(st == 401 and body["retry_after"] == 0, f"wrong password number {i} is answered normally")
+st, body, _ = go(c, "post", "/api/login", json={"profile_id": sam_id, "password": "wrong5"})
+check(st == 401 and body["retry_after"] == auth.FIRST_DELAY, "the fifth wrong password starts the wait (as the README says)")
 st, body, _ = go(c, "post", "/api/login", json={"profile_id": sam_id, "password": "wrong6"})
-check(st == 401 and body["retry_after"] == auth.FIRST_DELAY, "the sixth miss starts a delay")
+check(st == 429 and q("SELECT failures FROM login_failures")[0][0] == 5, "a sixth try during the wait is refused without being checked or counted")
 st, body, _ = go(c, "post", "/api/login", json={"profile_id": sam_id, "password": "swordfish"})
 check(st == 429 and 0 < body["retry_after"] <= auth.FIRST_DELAY, "during the delay even the right password is refused")
 check(go(c, "get", "/api/exercises")[0] == 401, "...and nothing was signed in")
@@ -391,7 +393,7 @@ check(auth.session_profile(conn, tok, now=1000.0 + 2 * 86400 + 181 * 86400) is N
       "a browser idle for 180 days is signed out and its session removed")
 check(auth.session_profile(conn, None) is None and auth.session_profile(conn, "x" * 500) is None, "empty and oversized tokens are ignored")
 delays = [auth.record_failure(conn, 1, now=0.0) for _ in range(11)]
-check(delays == [0, 0, 0, 0, 0, 30, 60, 120, 240, 480, 900], f"the delay doubles and is capped: {delays}")
+check(delays == [0, 0, 0, 0, 30, 60, 120, 240, 480, 900, 900], f"the delay doubles and is capped: {delays}")
 check(auth.retry_after(conn, 1, now=100.0) == 800 and auth.retry_after(conn, 1, now=2000.0) == 0, "retry_after counts down")
 for _ in range(60):
     auth.start_session(conn, 1)
@@ -600,7 +602,7 @@ q("DELETE FROM login_failures")
 statuses = []
 def guess(i): statuses.append(go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": f"bad{i}"})[0])
 threads = [threading.Thread(target=guess, args=(i,)) for i in range(12)]; [t.start() for t in threads]; [t.join() for t in threads]
-check(sorted(statuses) == [401] * 6 + [429] * 6, f"twelve wrong guesses at once: only the first six are answered, the rest must wait {sorted(statuses)}")
+check(sorted(statuses) == [401] * 5 + [429] * 7, f"twelve wrong guesses at once: only the first five are answered, the rest must wait {sorted(statuses)}")
 check(go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": "first-pass"})[0] == 429, "(setup) Sam is now locked out")
 check(go(adm, "put", f"/api/profiles/{sam_id}", json={"new_password": "reset-pass"})[0] == 200
       and go(browser(), "post", "/api/login", json={"profile_id": sam_id, "password": "reset-pass"})[0] == 200,
@@ -668,6 +670,73 @@ check(run("--profile", "nobody", "--yes").returncode != 0 and q("SELECT password
 p2 = run("--profile", "ME", "--yes")
 check(p2.returncode == 0 and q("SELECT password_hash FROM profiles")[0][0] is None and q("SELECT COUNT(*) FROM sessions")[0][0] == 0
       and go(browser(), "get", "/api/exercises")[0] == 200, "--yes removes the password, signs the profile out everywhere, and the app is open again")
+
+# ======================================================================== 15. found in QA
+fresh()
+me_id = pid_of("Me")
+adm = signed_in(me_id)
+go(adm, "post", "/api/profiles", json={"name": "Sam"})
+sam_id = pid_of("Sam")
+CLAIM = "X-PT-Profile"
+def as_(c, claim, method, path, **kw):
+    return go(c, method, path, headers={CLAIM: str(claim)}, **kw)
+
+# a page that thinks it is Me must not quietly act as someone else (two tabs share one cookie)
+tab = signed_in(sam_id)  # the cookie now says Sam
+check(as_(tab, sam_id, "get", "/api/exercises")[0] == 200, "a page that names the right profile is served")
+st, body, _ = as_(tab, me_id, "get", "/api/history")
+check(st == 409 and body["profile_changed"] is True, "a page that names another profile is refused with profile_changed (reads too)")
+before = q("SELECT COUNT(*) FROM exercises")[0][0]
+check(as_(tab, me_id, "post", "/api/exercises", json={"name": "Not mine", "sets": 1})[0] == 409
+      and q("SELECT COUNT(*) FROM exercises")[0][0] == before, "...and its writes do nothing")
+check(as_(tab, me_id, "post", "/api/logout")[0] == 409 and go(tab, "get", "/api/exercises")[0] == 200,
+      "...even signing out (that would end Sam's session, not Me's)")
+check(go(tab, "get", "/api/exercises")[0] == 200 and go(tab, "post", "/api/exercises", json={"name": "No claim", "sets": 1})[0] == 201,
+      "pages that name no profile (older phones, scripts) keep working")
+check(as_(tab, me_id, "get", "/api/me")[1]["profile"]["id"] == sam_id and as_(tab, me_id, "get", "/api/profiles")[0] == 200
+      and as_(tab, me_id, "get", "/api/version")[0] == 200, "/api/me, the picker list and the version answer whatever the page claims")
+check(as_(browser(), me_id, "post", "/api/login", json={"profile_id": sam_id})[0] == 200, "signing in doesn't depend on the claim either")
+
+# a profile deleted while its phone is open: with one profile left the phone falls back to that one, and says so
+phone = signed_in(sam_id)
+check(as_(phone, sam_id, "get", "/api/exercises")[0] == 200, "(setup) Sam's phone is working")
+check(go(adm, "delete", f"/api/profiles/{sam_id}")[0] == 200, "(setup) Sam is deleted from another device")
+st, body, _ = as_(phone, sam_id, "get", "/api/history")
+check(st == 409 and body["profile_changed"] is True, "Sam's phone is told it isn't Sam any more instead of showing the remaining profile's history under Sam's name")
+check(go(phone, "get", "/api/me")[1]["profile"]["name"] == "Me", "...and /api/me tells it the truth")
+
+# a visit that only reads still counts as a visit (the 180 day sign-out is measured from the last one)
+old_day = time.time() - 2 * 86400
+q("UPDATE sessions SET last_seen = ?", old_day)
+go(adm, "get", "/api/exercises")
+check(q("SELECT MAX(last_seen) FROM sessions")[0][0] > old_day + 86000, "a read-only request refreshes 'last seen' for real (it is committed)")
+
+# the throttle starts after five wrong passwords, as the README says
+fresh()
+me_id = pid_of("Me"); adm = signed_in(me_id)
+go(adm, "post", "/api/profiles", json={"name": "Pat", "password": "patpass1"})
+pat_id = pid_of("Pat")
+res = [go(browser(), "post", "/api/login", json={"profile_id": pat_id, "password": f"x{i}"})[:2] for i in range(5)]
+check([r[0] for r in res] == [401] * 5 and [r[1]["retry_after"] for r in res] == [0, 0, 0, 0, auth.FIRST_DELAY],
+      "the first four wrong passwords get no wait and the fifth starts one")
+
+# names that differ only by the case of a letter outside plain English are the same name
+fresh()
+adm = signed_in(pid_of("Me"))
+check(go(adm, "post", "/api/profiles", json={"name": "Élodie"})[0] == 201 and go(adm, "post", "/api/profiles", json={"name": "élodie"})[0] == 400,
+      "É and é are the same letter in a profile name")
+go(adm, "post", "/api/profiles", json={"name": "Zoe"})
+zoe = pid_of("Zoe")
+check(go(adm, "put", f"/api/profiles/{zoe}", json={"name": "ÉLODIE"})[0] == 400 and go(adm, "put", f"/api/profiles/{zoe}", json={"name": "zoE"})[0] == 200,
+      "...also when renaming, but you can change the case of your own name")
+
+# only a plain yes or no sets who can see something; anything else is treated as not given
+sam_c = signed_in(pid_of("Élodie"))
+def made(value):
+    st, body, _ = go(sam_c, "post", "/api/exercises", json={"name": f"v-{value!r}", "sets": 1, "shared": value})
+    return q("SELECT shared FROM exercises WHERE id = ?", body["id"])[0][0] if st == 201 else st
+check([made(v) for v in (True, 1, False, 0)] == [1, 1, 0, 0], "true/false and 1/0 mean what they say")
+check([made(v) for v in ("0", "1", "false", None, [], 1.5)] == [0] * 6, "text, null and other values are ignored (personal here, as there are several profiles)")
 
 print()
 print("ALL PASSED" if not failures else f"{len(failures)} FAILED:\n  " + "\n  ".join(failures))

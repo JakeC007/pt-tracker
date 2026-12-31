@@ -60,6 +60,10 @@ def refuse_cross_site_writes():
 # Reachable without being signed in: the profile picker needs these.
 PUBLIC_API = {("GET", "/api/version"), ("GET", "/api/profiles"), ("GET", "/api/me"),
               ("POST", "/api/login"), ("POST", "/api/logout")}
+# The page sends the id of the profile it is showing in this header; requests that exist to find out who you are
+# (or to change who you are) don't have to agree with it.
+CLAIM_HEADER = "X-PT-Profile"
+NO_CLAIM_CHECK = {("GET", "/api/version"), ("GET", "/api/profiles"), ("GET", "/api/me"), ("POST", "/api/login")}
 
 
 @app.before_request
@@ -80,6 +84,12 @@ def identify():
             g.profile, g.implicit = only[0], True
     if g.profile is None and (request.method, request.path) not in PUBLIC_API:
         return jsonify(error="Choose a profile to continue.", needs_login=True), 401
+    # The page says who it thinks it is. Two tabs share one cookie, and a profile can be deleted while its phone is
+    # open, so a page that is labelled "Me" must never quietly act as someone else: refuse and let it look again.
+    claimed = request.headers.get(CLAIM_HEADER)
+    if (g.profile is not None and claimed is not None and (request.method, request.path) not in NO_CLAIM_CHECK
+            and claimed != str(g.profile["id"])):
+        return jsonify(error="Someone else is signed in on this device now.", profile_changed=True), 409
     return None
 
 
@@ -271,9 +281,11 @@ def want_shared(data, current=None):
     """The 'who can see this' choice from the request. When it is missing, an existing item keeps its value, and a
     new one is shared if you are the only profile (what the app did before profiles existed) and personal otherwise,
     so a page that was opened before a second profile was added can't publish something by accident."""
-    if "shared" not in data:
-        return (1 if profile_count() <= 1 else 0) if current is None else current
-    return 1 if data.get("shared") else 0
+    value = data.get("shared")
+    if isinstance(value, bool) or value in (0, 1) and isinstance(value, int):
+        return 1 if value else 0
+    # missing, or something that isn't a plain yes or no ("0" as text, null): treat as not given
+    return (1 if profile_count() <= 1 else 0) if current is None else current
 
 
 # ---------- pages ----------
@@ -423,8 +435,7 @@ def update_exercise(eid):
                    WHERE pi.exercise_id = ? AND (pl.shared = 1 OR pl.created_by IS NOT ?) LIMIT 1""",
                 (eid, me()["id"])).fetchone()
             if clash:
-                return jsonify(error="This exercise is in a shared playlist or in someone else's playlist. "
-                                     "Take it out of those first, or keep it shared."), 409
+                return jsonify(error="This exercise is in a shared playlist or in someone else's playlist, so it has to stay shared."), 409
     db().execute(
         """UPDATE exercises SET name=?, sets=?, reps=?, reps_max=?, hold_seconds=?, duration_seconds=?,
                                 per_side=?, weight_lbs=?, notes=?, shared=? WHERE id=?""",
@@ -815,6 +826,14 @@ def clean_name(raw):
     return (name, None) if name else (None, "Enter a name for the profile.")
 
 
+def name_taken(name, ignore_id=None):
+    """Is there already a profile with this name? Python's casefold also treats É and é as the same name, which
+    SQLite's NOCASE does not."""
+    folded = name.casefold()
+    return any(row["name"].casefold() == folded for row in
+               db().execute("SELECT id, name FROM profiles WHERE id IS NOT ?", (ignore_id,)))
+
+
 def other_admin_exists(pid):
     return db().execute("SELECT 1 FROM profiles WHERE is_admin = 1 AND id != ?", (pid,)).fetchone() is not None
 
@@ -895,12 +914,16 @@ def create_profile():
         problem = auth.password_problem(password)
     if problem:
         return jsonify(error=problem), 400
+    pw_hash = auth.hash_password(password) if password else None  # slow on purpose, so not while holding the lock
+    db().execute("BEGIN IMMEDIATE")
     try:
+        if name_taken(name):
+            raise sqlite3.IntegrityError("name taken")
         cur = db().execute(
             "INSERT INTO profiles (name, password_hash, is_admin, created_at) VALUES (?,?,?,?)",
-            (name, auth.hash_password(password) if password else None, 1 if data.get("is_admin") else 0,
-             dt.datetime.now().isoformat(timespec="seconds")))
+            (name, pw_hash, 1 if data.get("is_admin") else 0, dt.datetime.now().isoformat(timespec="seconds")))
     except sqlite3.IntegrityError:
+        db().rollback()
         return jsonify(error=f'There is already a profile called "{name}".'), 400
     db().commit()
     return jsonify(id=cur.lastrowid), 201
@@ -956,6 +979,8 @@ def update_profile(pid):
     new_hash = auth.hash_password(new_password) if new_password else (None if remove else target["password_hash"])
 
     try:
+        if name_taken(name, pid):
+            raise sqlite3.IntegrityError("name taken")
         db().execute("UPDATE profiles SET name = ?, is_admin = ?, password_hash = ? WHERE id = ?",
                      (name, make_admin, new_hash, pid))
     except sqlite3.IntegrityError:

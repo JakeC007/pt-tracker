@@ -4,17 +4,23 @@ const REST_SECONDS = 15; // rest between timed sets / sides
 
 const $view = document.getElementById("view");
 const api = async (method, url, body) => {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const headers = body ? { "Content-Type": "application/json" } : {};
+  if (profile) headers["X-PT-Profile"] = String(profile.id); // who this page thinks it is; the server refuses if that has changed
+  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) {
     const info = await res.json().catch(() => ({}));
     if (res.status === 401 && info.needs_login) { // no profile (any more): the picker takes over the screen
       profile = null;
       showPicker();
       throw Object.assign(new Error("Choose a profile to continue."), { needsLogin: true });
+    }
+    if (res.status === 409 && info.profile_changed) { // another tab or device switched this browser to someone else
+      const was = profile;
+      if (was) {
+        profile = null;
+        boot().then(() => { if (profile && profile.id !== was.id) toast(`You're now signed in as ${profile.name} on this device.`); });
+      }
+      throw Object.assign(new Error(info.error || "Someone else is signed in on this device now."), { needsLogin: true, changed: true });
     }
     throw Object.assign(new Error(info.error || res.statusText), { status: res.status, info });
   }
@@ -417,7 +423,7 @@ async function viewExercises() {
         <label class="check-line"><input type="checkbox" name="per_side" ${e.per_side ? "checked" : ""}> Do each set on both sides (left, then right)</label>
         <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(e.notes)}</textarea></div>
         ${multi() && (!editing || editing.mine) ? scopeField(e.shared) : ""}
-        ${editing && !editing.mine ? `<p class="hint">${editing.owner_name ? `Made by ${esc(editing.owner_name)}. ` : "A starter exercise. "}You can change it because you're an admin.</p>` : ""}
+        ${editing && !editing.mine && multi() ? `<p class="hint">${editing.owner_name ? `Made by ${esc(editing.owner_name)}. ` : "A starter exercise. "}You can change it because you're an admin.</p>` : ""}
         <div class="field"><label id="parts-label">Body parts</label>
           <div class="checks" role="group" aria-labelledby="parts-label">${bp.parts.map((p) => `
             <label class="toggle"><input type="checkbox" name="part" value="${p.id}" ${e.parts.includes(p.id) ? "checked" : ""}>
@@ -508,7 +514,12 @@ async function viewExercises() {
       b.disabled = true; // before the request, so a double tap can't log it twice
       const x = exercises.find((q) => q.id == b.dataset.log);
       try {
-        await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), profile_id: profile.id, entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
+        const r = await api("POST", "/api/logs", { date: ymd(new Date()), workout_id: uuid(), profile_id: profile.id, entries: [{ exercise_id: x.id, sets_done: x.sets || 1 }] });
+        if (r.logged === 0) { // the owner made it personal while this page was open
+          toast("That exercise isn't available to you any more, so nothing was logged.");
+          await reload(); draw(null);
+          return;
+        }
         b.textContent = "Logged";
       } catch (err) { b.disabled = false; b.textContent = "Try again"; if (err.info && err.info.wrong_profile) toast(err.message); }
     }));
@@ -647,7 +658,7 @@ async function viewPlaylists() {
         <h1>${existing ? "Edit playlist" : "New playlist"}</h1>
         <div class="field" style="margin-top:1.2rem"><label for="pname">Name</label>
           <input id="pname" value="${esc(name)}" placeholder="Morning shoulder routine"></div>
-        ${askScope ? scopeField(shared) : existing && !existing.mine ? `<p class="hint">Made by ${esc(existing.owner_name || "no one (a starter playlist)")}. You can change it because you're an admin.</p>` : ""}
+        ${askScope ? scopeField(shared) : existing && !existing.mine && multi() ? `<p class="hint">Made by ${esc(existing.owner_name || "no one (a starter playlist)")}. You can change it because you're an admin.</p>` : ""}
         <h3>Order</h3>
         ${ids.length ? `<div class="rows">${ids.map((id, i) => `
           <div class="item"><div class="body"><div class="title">${i + 1}. ${esc(byId[id]?.name)}</div>
@@ -829,7 +840,7 @@ async function viewProfile() {
     ${multi() ? '<div class="actions" style="margin-top:0"><button id="switch">Switch profile</button><button class="quiet" id="signout">Sign out</button></div>'
       : profile.has_password ? '<div class="actions" style="margin-top:0"><button class="quiet" id="signout">Sign out</button></div>' : ""}
     ${adminPanel}
-    <p style="margin-top:2rem"><a href="#/exercises">Back to Exercises</a></p>`;
+    <p style="margin-top:1.4rem"><a class="back-link" href="#/exercises">Back to Exercises</a></p>`;
 
   const $ = (id) => document.getElementById(id);
   const put = (id, body) => api("PUT", `/api/profiles/${id}`, body);
@@ -872,11 +883,15 @@ async function viewProfile() {
     };
   });
   if ($("add-person")) {
-    $("add-person").onsubmit = (ev) => {
+    $("add-person").onsubmit = async (ev) => {
       ev.preventDefault();
+      const go = $("add-person").querySelector("button[type=submit]");
+      if (go.disabled) return; // a second tap while the first is being saved would add the same name twice
       const name = $("ap-name").value.trim();
       if (!name) return toast("Enter a name for the profile.");
-      act(api("POST", "/api/profiles", { name, password: $("ap-pw").value || undefined, is_admin: $("ap-admin").checked }), `${name} was added.`);
+      go.disabled = true;
+      await act(api("POST", "/api/profiles", { name, password: $("ap-pw").value || undefined, is_admin: $("ap-admin").checked }), `${name} was added.`);
+      go.disabled = false;
     };
   }
 }

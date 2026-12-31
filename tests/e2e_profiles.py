@@ -134,12 +134,12 @@ try:
         check(visible("#who"), "the right password signs in")
 
         pick("Sam"); page.wait_for_selector("#pw")
-        for i in range(6):
+        for i in range(5):
             page.fill("#pw", f"nope{i}"); page.click("#pw-go")
             page.wait_for_function(f"document.getElementById('pw-msg').textContent.length > 0 && !document.getElementById('pw').value", timeout=5000)
-            if i < 5: page.wait_for_function("!document.getElementById('pw-go').disabled")
+            if i < 4: page.wait_for_function("!document.getElementById('pw-go').disabled")
         check("Too many wrong passwords" in text("#pw-msg") and page.locator("#pw-go").is_disabled(),
-              f"after five misses the sixth starts a wait and the button is disabled: {text('#pw-msg')!r}")
+              f"the fifth wrong password starts a wait and the button is disabled: {text('#pw-msg')!r}")
 
         # ---- 6. someone who isn't signed in gets the picker, whatever page they open
         ctx.clear_cookies()
@@ -169,6 +169,71 @@ try:
         page.unroute("**/api/me")
         page.click("#retry"); page.wait_for_selector(".who-line")
         check(visible(".who-line") and not visible("#retry"), "Try again loads the app once the connection is back")
+
+        # ---- 9. found in QA: a page can't act as someone it isn't; long names; double taps; a Log that logs nothing
+        call("POST", "/api/profiles", {"name": "Sam"})  # the only profile is the admin with no password, so no sign-in is needed yet
+        sam_id = [x["id"] for x in call("GET", "/api/profiles") if x["name"] == "Sam"][0]
+        page.goto(f"{BASE}/#/exercises"); page.reload(); page.wait_for_selector("#new"); page.wait_for_selector("#who:not([hidden])")
+        check("Me" in text("#who .who-name"), "(setup) tab one is Me")
+        page2 = ctx.new_page(); page2.on("dialog", lambda d: d.accept())
+        page2.goto(f"{BASE}/#/home"); page2.wait_for_selector("#who-switch")
+        page2.click("#who-switch"); page2.wait_for_selector(".tiles"); page2.locator(".tile", has_text="Sam").click()
+        page2.wait_for_selector("#who .who-name:has-text('Sam')")
+        check("Me" in text("#who .who-name"), "(setup) tab two switched the shared cookie to Sam; tab one still says Me")
+        page.locator("[data-log]").first.click()
+        page.wait_for_selector("#who .who-name:has-text('Sam')")
+        page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('now signed in as Sam')")
+        hist = page2.evaluate("fetch('/api/history').then(r => r.json())")
+        check(hist["total_days"] == 0, "a Log tapped in the stale tab didn't land in Sam's history, and the tab now says it is Sam")
+        page.click("#nav a[href='#/history']"); page.wait_for_selector("h1:has-text('History')")
+        check("Sam" in text("#who .who-name"), "...and keeps working as Sam from there")
+
+        # Sam is deleted on another device while this phone is open: it must not go on calling itself Sam
+        ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
+        admin_page = ctx2.new_page()
+        admin_page.goto(f"{BASE}/#/home"); admin_page.wait_for_selector(".tiles")
+        admin_page.locator(".tile", has_text="Me").click(); admin_page.wait_for_selector("#who .who-name:has-text('Me')")
+        gone = admin_page.evaluate(f"fetch('/api/profiles/{sam_id}', {{method: 'DELETE'}}).then(r => r.status)")
+        check(gone == 200, "(setup) the admin deletes Sam from another device")
+        page.click("#nav a[href='#/exercises']")
+        page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('now signed in as Me')")
+        page.wait_for_function("document.getElementById('who').hidden")
+        check(not visible("#who") and "Backup and restore" in text("#view"),
+              "Sam's phone is told it is Me now (the label goes away with one profile left) instead of showing Sam over Me's data")
+        ctx2.close(); page2.close()
+
+        # long names with no spaces stay on the screen
+        page.set_viewport_size({"width": 320, "height": 700})
+        long_a, long_e = "A" * 40, "é" * 40
+        add_profile(long_a); add_profile(long_e)
+        for where, wait in (("profile", "#add-person"), ("home", ".week"), ("exercises", "#new")):
+            open_page(where, wait)
+            wide = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+            check(wide <= 0, f"at 320 px, two 40-letter names don't push the {where} page sideways ({wide} px over)")
+        page.click("#who-switch"); page.wait_for_selector(".tiles"); page.locator(".tile", has_text=long_a).click()
+        page.wait_for_selector(f"#who .who-name:has-text('{long_a}')")
+        box = page.locator("#who-switch").bounding_box(); over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check(over <= 0 and box["x"] + box["width"] <= 320, f"...signed in as one, the bar still shows Switch profile (over {over}, button at {box})")
+        pick("Me"); page.wait_for_selector("#who .who-name:has-text('Me')")
+        page.set_viewport_size({"width": 390, "height": 844})
+
+        # a double tap on Add profile adds one person and doesn't end on an error
+        open_page("profile", "#add-person")
+        page.fill("#ap-name", "Dbl")
+        page.dblclick("#add-person button[type=submit]")
+        page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('Dbl was added')")
+        page.wait_for_timeout(800)
+        check("already" not in toast() and sum(1 for x in call("GET", "/api/profiles") if x["name"] == "Dbl") == 1,
+              f"a double tap on Add profile makes one profile and ends on the success message: {toast()!r}")
+
+        # a Log that the server skipped (made personal by its owner meanwhile) must not say Logged
+        open_page("exercises", "#new")
+        page.route("**/api/logs", lambda r: r.fulfill(status=201, content_type="application/json", body='{"logged": 0, "skipped": 1}'))
+        page.locator("[data-log]").first.click()
+        page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('nothing was logged')")
+        check(page.locator("[data-log]:text-is('Logged')").count() == 0, "a Log that saved nothing says so and doesn't turn into Logged")
+        page.unroute("**/api/logs")
+
         check(not errors, f"no script errors: {errors[:2]}")
         browser.close()
 finally:

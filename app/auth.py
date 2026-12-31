@@ -19,7 +19,7 @@ SESSION_IDLE_DAYS = 180          # a browser not seen for this long is signed ou
 COOKIE_DAYS = 400                # browsers cap cookie lifetime at about this
 TOUCH_EVERY_SECONDS = 86400      # last_seen is rewritten at most once a day, not on every request
 
-FREE_FAILURES = 5                # wrong passwords before the delays start
+FREE_FAILURES = 4                # wrong passwords that earn no wait; the fifth starts the delays
 FIRST_DELAY = 30                 # seconds, doubling each further miss
 MAX_DELAY = 900
 

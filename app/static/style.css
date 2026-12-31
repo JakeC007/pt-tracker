@@ -247,10 +247,16 @@ body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
 .lock svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #who { max-width: 36rem; margin: 0 auto; padding: .7rem 1.25rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .95rem; }
 #who[hidden], body.running #who, body.saving #who, body.picking #who { display: none; }
-.who-name { display: inline-flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 700; text-decoration: none; min-height: 2.75rem; }
+.who-name { display: inline-flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 700; text-decoration: none; min-height: 2.75rem; min-width: 0; overflow-wrap: anywhere; }
+.who-name .avatar, #who .link-btn { flex: none; }
+#who .link-btn { white-space: nowrap; }
 .who-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .who-line { display: flex; align-items: center; gap: 1rem; }
 .who-line h1 { font-size: clamp(2rem, 9vw, 2.8rem); }
+.who-line > div { min-width: 0; }
+.who-line h1 { overflow-wrap: anywhere; }
+.back-link { display: inline-block; padding: .8rem 0; }
+#view p, #view b { overflow-wrap: break-word; } /* a long name with no spaces wraps instead of widening the page */
 .scope { margin-top: .2rem; font-size: .88rem; color: var(--muted); }
 .scope.own { color: var(--ink); font-weight: 700; }
 details.person { border-bottom: 1px solid var(--line); }
@@ -258,6 +264,7 @@ details.person summary { display: flex; align-items: center; gap: .7rem; min-hei
 details.person summary::-webkit-details-marker { display: none; }
 details.person summary::after { content: "Manage"; margin-left: auto; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
 details.person[open] summary::after { content: "Close"; }
-.person .pname { font-weight: 700; }
+.person .pname { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+details.person summary .avatar, details.person summary .muted, details.person summary::after { flex: none; }
 .person-body { padding: .3rem 0 1.1rem 2.6rem; }
 .part-row span { flex: 1; }
