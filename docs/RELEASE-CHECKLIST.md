@@ -11,7 +11,8 @@ Things to do before this folder goes on GitHub, and what to do after. Delete thi
 3. **Check the starter-exercise sources** in `docs/starter-exercises.md`. Several were only seen as search summaries.
    Open every link, drop the ones that don't load or don't say what the table says, and look at the Harvard Health domain in
    particular. The easy walk has no source at all.
-4. **Test `DynamicUser=yes` on a throwaway container** (unprivileged, nesting on; the installer defaults to Debian 12, which is
+4. ~~**Test `DynamicUser=yes` on a throwaway container**~~ Done on Debian 12 (unprivileged, nesting on): the app wrote data, kept it across a
+   restart, and `backup.py` / `restore.py` run as root left it writable by the app. Debian 13 is still untested. The original steps were: (unprivileged, nesting on; the installer defaults to Debian 12, which is
    what the app has been tested on, and Debian 13 is worth a second run): copy the repo to
    `/opt/pt-tracker`, install `python3-flask` and `gunicorn`, install `deploy/pt-tracker.service`, start it, add an exercise,
    restart, and run `backup.py` and `restore.py` as root. If the app can't write afterwards, switch to a fixed service user

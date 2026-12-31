@@ -48,6 +48,8 @@ The installer downloads the latest published GitHub release, not the tip of `mai
 
 To update, run `update` inside the container. It saves a copy of your data to `/root/pt-tracker-backups/` first, stops the service, swaps in the latest release, refreshes the service file and starts it again. The database is in `/var/lib/pt-tracker`, outside the code folder, so the update does not touch it.
 
+Tested once so far, on Proxmox VE 8.4 with the Debian 12 template. The installer created the container, installed the app from the v0.1.0 release, and the app answered on port 8000 with the starter exercises. A new exercise and a logged workout survived a restart, and `backup.py` and `restore.py` run as root left the data readable and writable by the app. The `update` command has not been tested yet.
+
 ### By hand
 
 You can also do it yourself in a Debian 12 container.
