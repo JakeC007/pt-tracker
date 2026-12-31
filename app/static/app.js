@@ -291,12 +291,15 @@ function route() {
   const hash = location.hash.replace(/^#/, "") || "/home";
   const [, page, arg] = hash.split("/");
   if (page !== "home" && page !== "run" && hash !== "/") delete document.body.dataset.paper; // Today and the workout screen set their own, so keep it for them (no flash of white)
+  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, profile: viewProfile };
   document.querySelectorAll("#nav a").forEach((a) => {
-    const on = a.getAttribute("href") === "#/" + page;
-    a.classList.toggle("active", on);
+    const href = a.getAttribute("href");
+    const on = href === "#/" + page;
+    /* the profile page is reached from Exercises and an unknown address shows Today, so those light that tab (without claiming it's the current page) */
+    const lit = on || href === (page === "profile" ? "#/exercises" : views[page] ? null : "#/home");
+    a.classList.toggle("active", lit);
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   });
-  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, profile: viewProfile };
   window.scrollTo(0, 0);
   (views[page] || viewHome)(arg).catch((e) => { if (e.needsLogin || seq !== routeSeq) return; $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
 }
@@ -404,8 +407,8 @@ async function viewHome() {
       <p>PT Tracker only keeps track of your exercises. It is not medical advice. Check with your doctor or physical therapist before starting any exercise program, and stop if something hurts.</p>
       <p>Profiles keep each person's history apart, but they are not a lock: a profile without a password opens with one tap. Keep this on your home network, or reach it through a VPN.</p>
       <div class="actions" style="margin-top:.6rem"><button class="small" id="notice-ok">Got it</button></div></div>`}
-    ${unsaved.map((w) => `<div class="panel" data-pending="${esc(w.id)}"><b>A workout didn't save</b>
-      <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}. It's stored on this phone.</p>
+    ${unsaved.map((w) => `<div class="panel" data-pending="${esc(w.id)}"><b>A workout hasn't been saved yet</b>
+      <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}. It is kept on this phone and isn't in your history yet.</p>
       <div class="actions" style="margin-top:.6rem"><button class="primary small" data-save-pending>Save it now</button><button class="small quiet" data-drop-pending>Discard</button></div>
       <p class="error" data-pending-msg role="alert"></p></div>`).join("")}
     <p class="date-line">${fmtDate(h.today)}</p>
@@ -522,7 +525,7 @@ async function viewExercises() {
         ${stepper("f-reps", "reps", "Reps", e.reps, { forKinds: "reps hold duration" })}
         <p class="hint" id="f-reps-hint" data-for="hold" hidden>With reps filled in, every set is that many holds in a row. Leave it empty for one hold per set.</p>
         <div class="fields">
-          <div class="field" data-for="reps"><label for="f-max">Up to (optional)</label><input id="f-max" name="reps_max" type="number" inputmode="numeric" min="0" value="${val(e.reps_max)}" placeholder="for 8-10, type 10"></div>
+          <div class="field" data-for="reps"><label for="f-max">Up to (optional)</label><input id="f-max" name="reps_max" type="number" inputmode="numeric" min="0" value="${val(e.reps_max)}" placeholder="10"></div>
           <div class="field" data-for="reps hold duration bare"><label for="f-wt">Weight, lb (optional)</label><input id="f-wt" name="weight_lbs" type="number" inputmode="decimal" min="0" step="any" value="${val(e.weight_lbs)}"></div>
         </div>
         <label class="check-line"><input type="checkbox" name="per_side" ${e.per_side ? "checked" : ""}> Do each set on both sides (left, then right)</label>
@@ -634,6 +637,15 @@ async function viewExercises() {
       if (!d.name) return draw(mode, readForm(true), "Enter a name for the exercise.");
       if (!(d.sets >= 1)) return draw(mode, readForm(true), "How many sets? Enter 1 or more.");
       if (KINDS[k].need && !d[KINDS[k].need]) return draw(mode, readForm(true), KINDS[k].needMsg);
+      /* the server keeps numbers inside these limits; say so here instead of quietly changing what was typed */
+      const limits = [["sets", "Sets", 1, 99, true], ["reps", "Reps", 1, 999, true], ["reps_max", "The top of the reps range", 1, 999, true],
+        ["hold_seconds", "Hold time", 1, 3600, true], ["duration_seconds", "Time", 1, 3600, true], ["weight_lbs", "Weight", 0, 2000, false]];
+      for (const [key, label, lo, hi, whole] of limits) {
+        const v = d[key];
+        if (v == null) continue;
+        if (!Number.isFinite(v) || v < lo || v > hi || (whole && !Number.isInteger(v))) return draw(mode, readForm(true), `${label} needs to be ${whole ? "a whole number" : "a number"} from ${lo} to ${hi}.`);
+      }
+      if (d.reps_max != null && d.reps != null && d.reps_max <= d.reps) return draw(mode, readForm(true), "The top of the range has to be higher than reps. Leave it empty if there is no range.");
       if (ev.submitter) ev.submitter.disabled = true; // a double tap must not add it twice
       try {
         if (editing) await api("PUT", `/api/exercises/${editing.id}`, payload); else await api("POST", "/api/exercises", payload);
@@ -648,7 +660,7 @@ async function viewExercises() {
     $view.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
       const gone = exercises.find((x) => x.id == b.dataset.del);
       const others = gone && gone.shared && multi() ? " It will also leave every playlist that uses it, including other people's." : "";
-      if (confirm("Delete this exercise? Your history keeps its past entries." + others)) { await api("DELETE", `/api/exercises/${b.dataset.del}`); await reload(); draw(null); }
+      if (confirm("Delete this exercise? It also leaves any playlist that uses it. Your history keeps its past entries." + others)) { await api("DELETE", `/api/exercises/${b.dataset.del}`); await reload(); draw(null); }
     }));
     $view.querySelectorAll("[data-log]").forEach((b) => (b.onclick = async () => {
       if (b.disabled) return;
@@ -853,7 +865,8 @@ async function viewHistory(selected) {
   if (seq !== routeSeq) return;
   const ws0 = parseYmd(h.week_start);
   const dayKeys = Object.keys(h.days).sort();
-  selected = selected && h.days[selected] ? selected : dayKeys[dayKeys.length - 1];
+  const pastKeys = dayKeys.filter((k) => k <= h.today); // an entry dated ahead (a wrong phone clock) shouldn't be what History opens on
+  selected = selected && h.days[selected] ? selected : pastKeys[pastKeys.length - 1] || dayKeys[dayKeys.length - 1];
   const letters = "SMTWTFS";
   const short = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const range = (a, z) => `${short(a)} to ${a.getMonth() === z.getMonth() ? z.getDate() : short(z)}`;
@@ -886,11 +899,11 @@ async function viewHistory(selected) {
   const weekBlock = (start, i) => {
     const end = addDays(start, 6), keys = Array.from({ length: 7 }, (_, j) => ymd(addDays(start, j)));
     const days = keys.filter((k) => h.days[k]).length;
-    const title = i === 0 ? "This week" : i === 1 ? "Last week" : range(start, end);
+    const title = i === 0 ? "This week" : i === 1 ? "Last week" : `${range(start, end)}, ${end.getFullYear()}`;
     const open = i < 2 || (selected && keys.includes(selected));
     return `<details class="wk ${i >= 4 ? "later" : ""}" ${open ? "open" : ""}><summary><span class="wk-title">${title}</span>
       <span class="wk-days">${days ? plural(days, "day") : i === 0 ? "none yet" : "Rest week"}</span><span class="chev" aria-hidden="true"></span></summary>
-      <div class="wk-body"><p class="wk-range">${range(start, end)}, ${end.getFullYear()}</p>${weekTable(start)}</div></details>`;
+      <div class="wk-body">${i < 2 ? `<p class="wk-range">${range(start, end)}, ${end.getFullYear()}</p>` : ""}${weekTable(start)}</div></details>`;
   };
   const sm = h.summary;
   const name = profile.name;
@@ -898,10 +911,10 @@ async function viewHistory(selected) {
     <h1>History</h1>
     <p class="print-only">Exercise record for ${esc(name)}, printed ${esc(parseYmd(h.today).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }))}. A tick is a day the exercise was done.</p>
     <div class="stats no-print">
-      <div class="stat"><b>${h.streak}</b><span>days running</span></div>
+      <div class="stat"><b>${h.streak}</b><span>${h.streak === 1 ? "day" : "days"} running</span></div>
       <div class="stat"><b>${h.longest_streak}</b><span>longest run</span></div>
-      <div class="stat"><b>${h.total_days}</b><span>days trained</span></div>
-      <div class="stat"><b>${h.total_sets}</b><span>sets done</span></div>
+      <div class="stat"><b>${h.total_days}</b><span>${h.total_days === 1 ? "day" : "days"} trained</span></div>
+      <div class="stat"><b>${h.total_sets}</b><span>${h.total_sets === 1 ? "set" : "sets"} done</span></div>
     </div>
     <div class="no-print">
     <h3>Last 4 weeks</h3>
@@ -1124,7 +1137,7 @@ async function viewRun(id) {
     if (w.entries.length) { beep(660, 150); setTimeout(() => beep(880, 150), 180); setTimeout(() => beep(1100, 300), 360); }
     $view.innerHTML = `<div class="done-screen">
       <p class="date-line">${esc(p.name)}</p>
-      <h1>${early ? "Workout saved" : "Workout done"}</h1>
+      <h1>${!w.entries.length ? "Nothing logged" : early ? "Workout saved" : "Workout done"}</h1>
       <p>${w.entries.length ? `${plural(w.entries.length - skipped, "exercise")} and ${plural(totalSets, "set")} logged.` : "You didn't finish any sets, so nothing was logged."}
         ${skipped ? ` ${plural(skipped, "exercise")} couldn't be saved because ${skipped === 1 ? "it is" : "they are"} no longer visible to you.` : ""}
         ${h && h.streak ? ` That makes ${plural(h.streak, "day")} running, and ${h.week_days.length} of ${plural(h.weekly_goal, "day")} toward this week's goal.` : ""}</p>
@@ -1232,9 +1245,17 @@ async function viewRun(id) {
   };
   const noteHtml = (ex) => (ex.notes ? `<div class="note">${esc(ex.notes)}</div>` : "");
   const endBtn = '<button id="quit"><span>End workout</span></button>';
+  /* The big button is in the same place on every screen, so on a double tap the second tap lands on the next screen's button
+     (Start, then Done; Done twice; Skip twice). A tap that comes right after the last one is ignored. (PT_TAP_GUARD_MS: tests set it to 0.) */
+  let lastTap = -Infinity;
+  const oneTap = (fn) => (ev) => {
+    if (ev.timeStamp - lastTap < (window.PT_TAP_GUARD_MS ?? 350)) return;
+    lastTap = ev.timeStamp;
+    fn(ev);
+  };
   const bindCommon = () => {
-    document.getElementById("quit")?.addEventListener("click", () => { if (confirm("End the workout now? Sets you've finished will be saved.")) finish(true); });
-    document.getElementById("skipex")?.addEventListener("click", skipExercise);
+    document.getElementById("quit")?.addEventListener("click", oneTap(() => { if (confirm("End the workout now? Sets you've finished will be saved.")) finish(true); }));
+    document.getElementById("skipex")?.addEventListener("click", oneTap(skipExercise));
   };
 
   const drawNext = (s) => {
@@ -1256,11 +1277,11 @@ async function viewRun(id) {
       <div class="controls"><button class="solid wide" id="go"><span>Start</span></button>
         <button id="skipex"><span>Skip exercise</span></button>
         ${first ? '<a class="btn" href="#/home"><span>Not now</span></a>' : endBtn}</div></div>`;
-    document.getElementById("go").onclick = () => {
+    document.getElementById("go").onclick = oneTap(() => {
       if (!R.started) { R.started = true; R.date = ymd(new Date()); unlockAudio(); lockScreen(); R.timer = setInterval(tick, 250); }
       else resumeAudio();
       go(R.i + 1);
-    };
+    });
     bindCommon();
   };
 
@@ -1292,8 +1313,8 @@ async function viewRun(id) {
       ${centre}
       <div class="mid">${setsRow(s)}${facts && k !== "reps" ? `<p class="facts">${esc(facts)}</p>` : ""}${noteHtml(ex)}</div>
       <div class="controls">${primary}<button id="skipex"><span>Skip exercise</span></button>${endBtn}</div></div>`;
-    document.getElementById("done")?.addEventListener("click", completeStep);
-    document.getElementById("pause")?.addEventListener("click", togglePause);
+    document.getElementById("done")?.addEventListener("click", oneTap(completeStep));
+    document.getElementById("pause")?.addEventListener("click", oneTap(togglePause));
     bindCommon();
   };
 
@@ -1313,8 +1334,8 @@ async function viewRun(id) {
       <div class="mid"><div class="next">Next<b>${esc(ex.name)}</b>${esc(upText)}</div></div>
       <div class="controls"><button class="solid wide" id="pause"><span>${R.paused ? "Resume" : "Pause"}</span></button>
         <button id="skiprest"><span>Skip rest</span></button>${endBtn}</div></div>`;
-    document.getElementById("pause").onclick = togglePause;
-    document.getElementById("skiprest").onclick = completeStep;
+    document.getElementById("pause").onclick = oneTap(togglePause);
+    document.getElementById("skiprest").onclick = oneTap(completeStep);
     bindCommon();
   };
 

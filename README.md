@@ -20,7 +20,7 @@ The runner shows one exercise at a time with a timer. Timed sets and holds count
 
 The Today page is the playlist you used last, on its paper colour, with a big Start with the timer button. Under it is your week as seven boxes, your streak and a weekly goal you can change. A day you did something gets a tick in blue pen, and one exercise looks the same as ten. Each exercise on the playlist has a "Done today" box, so you can tick off something you did without the timer (untick it to take it back). The other playlists sit below, and "Use this" swaps one onto the page. Tap a ticked day to open it in History.
 
-History has one table for each week, with your exercises down the side and the days across, and a tick where you did it. "Print for your next visit" prints the last four weeks in black and white, with no buttons, so you can bring it to an appointment. You can also download your history as a CSV file.
+History has one table for each week, with your exercises down the side and the days across, and a tick where you did it. "Print for your next visit" prints the last four weeks on plain white paper, with no buttons, so you can bring it to an appointment. You can also download your history as a CSV file.
 
 A new install comes with 18 general starter exercises and 3 sample playlists, so you can try the runner straight away. Edit or delete them freely. Where they came from is in [docs/starter-exercises.md](docs/starter-exercises.md).
 
@@ -135,6 +135,7 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/e2e_runscreen.py
     python tests/e2e_exercises.py
     python tests/e2e_today.py
+    python tests/e2e_taps.py
     python tests/test_backup.py
     python tests/test_restore.py
     python tests/test_hardening.py

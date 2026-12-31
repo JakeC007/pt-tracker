@@ -39,6 +39,7 @@ try:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.environ.get("PT_BROWSER_CHANNEL", "msedge") or None, headless=True)
         ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        ctx.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         page = ctx.new_page()
         posts = []
         page.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/api/logs") else None)
@@ -95,15 +96,15 @@ try:
         # ---- 4. reload or swipe away mid-workout: the finished exercise is offered on Today
         wipe_today(); page.evaluate("localStorage.clear()")
         start_run(); do_exercise()
-        page.goto(f"{BASE}/#/home"); page.reload(); page.wait_for_selector("text=A workout didn't save")
+        page.goto(f"{BASE}/#/home"); page.reload(); page.wait_for_selector("text=A workout hasn't been saved yet")
         check("1 set across 1 exercise" in page.inner_text("#view"), "Today offers the unsaved workout from before the reload")
         check(todays_items() == [], "nothing was saved yet")
         page.get_by_role("button", name="Save it now").click()
-        page.wait_for_function("!document.body.innerText.includes(\"A workout didn't save\")")
+        page.wait_for_function("!document.body.innerText.includes(\"A workout hasn't been saved yet\")")
         check(len(todays_items()) == 1 and pending() == [], "Save it now logs it and removes the banner")
         # discard path
-        wipe_today(); start_run(); do_exercise(); page.goto(f"{BASE}/#/home"); page.reload(); page.wait_for_selector("text=A workout didn't save")
-        page.get_by_role("button", name="Discard").click(); page.wait_for_function("!document.body.innerText.includes(\"A workout didn't save\")")
+        wipe_today(); start_run(); do_exercise(); page.goto(f"{BASE}/#/home"); page.reload(); page.wait_for_selector("text=A workout hasn't been saved yet")
+        page.get_by_role("button", name="Discard").click(); page.wait_for_function("!document.body.innerText.includes(\"A workout hasn't been saved yet\")")
         check(todays_items() == [] and pending() == [], "Discard removes it without logging anything")
 
         # ---- 5. quick 'Log' button: a double tap logs once

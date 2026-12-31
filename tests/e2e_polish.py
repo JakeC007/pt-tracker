@@ -49,6 +49,7 @@ try:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.environ.get("PT_BROWSER_CHANNEL", "msedge") or None, headless=True)
         ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        ctx.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -119,6 +120,7 @@ try:
         # ============ 2. tap targets and contrast (real clock from here on)
         ctx.close()   # one tab only from here on: with several, headless Edge flips tabs between visible and hidden
         ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
+        ctx2.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         page2 = ctx2.new_page(); page = page2
         page.on("pageerror", lambda e: errors.append(str(e))); page.on("dialog", on_dialog)
         page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-edit]", state="attached")

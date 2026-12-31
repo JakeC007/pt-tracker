@@ -31,6 +31,7 @@ try:
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.environ.get("PT_BROWSER_CHANNEL", "msedge") or None, headless=True)
         ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        ctx.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -192,6 +193,7 @@ try:
 
         # Sam is deleted on another device while this phone is open: it must not go on calling itself Sam
         ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
+        ctx2.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         admin_page = ctx2.new_page()
         admin_page.goto(f"{BASE}/#/home"); admin_page.wait_for_selector(".tiles")
         admin_page.locator(".tile", has_text="Me").click(); admin_page.wait_for_selector("#who .who-name:has-text('Me')")

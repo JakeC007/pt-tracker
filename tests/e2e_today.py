@@ -74,6 +74,7 @@ try:
 
         def new_page(w=390, h=844, scheme="light", accept=True):
             ctx = browser.new_context(viewport={"width": w, "height": h}, color_scheme=scheme)
+            ctx.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
             page = ctx.new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
             if accept: page.on("dialog", lambda d: d.accept())
