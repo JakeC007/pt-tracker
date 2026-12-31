@@ -57,7 +57,7 @@ a { color: var(--blue); text-underline-offset: 3px; }
   background: var(--surface); border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
 }
-body.running #nav, body.saving #nav { display: none; }
+body.running #nav, body.saving #nav, body.picking #nav { display: none; }
 #nav a {
   flex: 1; text-align: center; padding: .95rem .25rem .8rem; color: var(--muted); text-decoration: none;
   font-family: var(--display); font-weight: 600; font-size: 1.15rem; letter-spacing: .02em;
@@ -232,3 +232,32 @@ body.running main { padding: 0; max-width: none; }
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
+
+/* ---------- profiles: the picker, who is signed in, and the profile page ---------- */
+.avatar { display: inline-grid; place-items: center; flex-shrink: 0; width: 3.2rem; height: 3.2rem; border-radius: 50%;
+  border: .28rem solid var(--blue); background: var(--surface); color: var(--ink); font: 700 1.6rem/1 var(--display); }
+.avatar.sm { width: 1.9rem; height: 1.9rem; border-width: .2rem; font-size: 1rem; }
+.avatar.lg { width: 5.2rem; height: 5.2rem; border-width: .38rem; font-size: 2.7rem; }
+.picker { padding-top: 1.5rem; }
+.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: .8rem; margin: 1.4rem 0; }
+.tile { flex-direction: column; gap: .5rem; padding: 1.2rem .6rem 1rem; min-height: 9.5rem; background: var(--surface); border: 2px solid var(--line); }
+.tile:hover:not(:disabled) { background: var(--surface); color: var(--ink); border-color: var(--ink); }
+.tile .tname { font: 700 1.2rem/1.1 var(--display); letter-spacing: .01em; overflow-wrap: anywhere; }
+.tile .lock { display: inline-flex; align-items: center; gap: .3rem; font-size: .85rem; font-weight: 400; }
+.lock svg { width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#who { max-width: 36rem; margin: 0 auto; padding: .7rem 1.25rem 0; display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: .95rem; }
+#who[hidden], body.running #who, body.saving #who, body.picking #who { display: none; }
+.who-name { display: inline-flex; align-items: center; gap: .5rem; color: var(--ink); font-weight: 700; text-decoration: none; min-height: 2.75rem; }
+.who-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.who-line { display: flex; align-items: center; gap: 1rem; }
+.who-line h1 { font-size: clamp(2rem, 9vw, 2.8rem); }
+.scope { margin-top: .2rem; font-size: .88rem; color: var(--muted); }
+.scope.own { color: var(--ink); font-weight: 700; }
+details.person { border-bottom: 1px solid var(--line); }
+details.person summary { display: flex; align-items: center; gap: .7rem; min-height: 3.4rem; padding: .5rem 0; cursor: pointer; list-style: none; }
+details.person summary::-webkit-details-marker { display: none; }
+details.person summary::after { content: "Manage"; margin-left: auto; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+details.person[open] summary::after { content: "Close"; }
+.person .pname { font-weight: 700; }
+.person-body { padding: .3rem 0 1.1rem 2.6rem; }
+.part-row span { flex: 1; }

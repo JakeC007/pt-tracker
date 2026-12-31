@@ -255,6 +255,12 @@ sam_row = hs["days"]["2026-12-30"]["items"][0]["id"]
 go(sam, "delete", f"/api/logs/{sam_row}")
 check(q("SELECT COUNT(*) FROM history WHERE id = ?", sam_row)[0][0] == 0, "deleting your own works")
 go(sam, "post", "/api/logs", json={"date": "2026-12-30", "entries": [{"exercise_id": first, "sets_done": 4}]})
+import csv as _csv, exports as _exports
+_all = list(_csv.DictReader(io.StringIO(_exports.history_csv(sqlite3.connect(A.DB_PATH)))))
+check(list(_all[0].keys())[-1] == "profile" and {r["profile"] for r in _all} == {"Me", "Sam"}
+      and len(_all) == q("SELECT COUNT(*) FROM history")[0][0],
+      "the backup's history.csv holds everyone's rows, with a last column naming the profile")
+check(list(_csv.DictReader(io.StringIO(csv_a)))[0].keys().__contains__("profile") is False, "...while a person's own export keeps the original columns")
 check(go(sam, "put", "/api/settings", json={"weekly_goal": 6})[0] == 200 and sam.get("/api/history").get_json()["weekly_goal"] == 6
       and admin.get("/api/history").get_json()["weekly_goal"] == 4, "the weekly goal is per profile")
 

@@ -73,7 +73,7 @@ try:
         page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week .dot")
         # ---- the first-run notice: shown once per phone, and it says the two things a stranger needs to know
         note = page.inner_text("#notice") if page.locator("#notice").count() else ""
-        check("not medical advice" in note and "no login" in note.lower(), f"first visit: the notice says it isn't medical advice and has no login")
+        check("not medical advice" in note and "not a lock" in note.lower(), f"first visit: the notice says it isn't medical advice and that profiles aren't a lock")
         page.click("#notice-ok"); check(page.locator("#notice").count() == 0, "'Got it' removes the notice")
         page.goto(f"{BASE}/#/exercises"); page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week .dot")
         check(page.locator("#notice").count() == 0, "and it stays away on later visits")
@@ -124,6 +124,9 @@ try:
         shot("2_week_goal_met")
         log(TODAY.isoformat(), ["Golf hold", "Hotel hold", "Alpha squat", "Bravo walk", "Charlie raise"])
         page.goto(f"{BASE}/#/exercises"); page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week .dot")
+        # the old Today page is still on screen until the new one has loaded, so wait for the new line
+        try: page.wait_for_function("document.querySelector('.today-line') && document.querySelector('.today-line').textContent.includes('more')", timeout=5000)
+        except Exception: pass  # the check below reports what was actually shown
         check(page.inner_text(".today-line") == "Today: Charlie raise, Golf hold, Hotel hold, Alpha squat and 1 more", f"a long day is shortened: {page.inner_text('.today-line')!r}")
         check("Charlie raise" in page.inner_text(".today-line") and page.inner_text(".today-line").count("Charlie raise") == 1, "an exercise logged twice is named once")
         check("linear-gradient" in css(4, "backgroundImage"), "today (Arms and Legs now) is split like any combo day")

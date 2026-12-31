@@ -9,7 +9,15 @@ const api = async (method, url, body) => {
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  if (!res.ok) {
+    const info = await res.json().catch(() => ({}));
+    if (res.status === 401 && info.needs_login) { // no profile (any more): the picker takes over the screen
+      profile = null;
+      showPicker();
+      throw Object.assign(new Error("Choose a profile to continue."), { needsLogin: true });
+    }
+    throw Object.assign(new Error(info.error || res.statusText), { status: res.status, info });
+  }
   return res.json();
 };
 /* A failed request that nothing else handles still has to tell the person. */
@@ -21,7 +29,7 @@ function toast(text) {
   t.textContent = text; t.classList.add("show");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 6000);
 }
-window.addEventListener("unhandledrejection", (ev) => { toast(explain(ev.reason)); });
+window.addEventListener("unhandledrejection", (ev) => { if (!(ev.reason && ev.reason.needsLogin)) toast(explain(ev.reason)); });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -132,6 +140,115 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && runner && !runner.finished) { lockScreen(); resumeAudio(); runner.tick?.(); }
 });
 
+/* ---------------- who is using the app ---------------- */
+let profile = null;      // the signed-in profile: {id, name, has_password, is_admin, weekly_goal}
+let profileCount = 1;    // with one profile, none of the sharing choices are shown
+let picking = false;
+const AVATAR_COLORS = ["blue", "red", "green", "orange", "purple", "teal", "pink", "yellow"];
+const avatar = (p, size = "") => `<span class="avatar ${size}" style="border-color:${colorVar(AVATAR_COLORS[(p.id - 1) % AVATAR_COLORS.length])}" aria-hidden="true">${esc([...p.name.trim()][0]?.toUpperCase() || "?")}</span>`;
+const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const multi = () => profileCount > 1;
+/* Who made a shared or personal exercise or playlist, in words. Only shown once there is more than one profile. */
+const scopeText = (x) => !multi() ? "" : x.mine ? (x.shared ? "Shared with everyone" : "Only you") : (x.owner_name ? `Shared by ${x.owner_name}` : "Shared with everyone");
+const scopeLine = (x) => (multi() ? `<div class="scope${x.mine && !x.shared ? " own" : ""}">${esc(scopeText(x))}</div>` : "");
+/* The "who can see this" choice on the exercise and playlist forms. */
+const scopeField = (shared) => `<div class="field"><label id="scope-label">Who can see this</label>
+  <div class="checks" role="radiogroup" aria-labelledby="scope-label">
+    <label class="toggle"><input type="radio" name="shared" value="1" ${shared ? "checked" : ""}><span>Everyone</span></label>
+    <label class="toggle"><input type="radio" name="shared" value="0" ${shared ? "" : "checked"}><span>Only me</span></label></div></div>`;
+
+function drawWho() {
+  const el = document.getElementById("who");
+  if (!profile || !(multi() || profile.has_password)) { el.hidden = true; el.innerHTML = ""; return; }
+  el.hidden = false;
+  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Your profile: ${esc(profile.name)}">${avatar(profile, "sm")}${esc(profile.name)}</a>
+    <button class="link-btn" id="who-switch">${multi() ? "Switch profile" : "Sign out"}</button>`;
+  document.getElementById("who-switch").onclick = () => (multi() ? showPicker() : signOut());
+}
+async function signOut() {
+  try { await api("POST", "/api/logout"); } catch (_) { /* nothing to end */ }
+  profile = null;
+  showPicker();
+}
+
+/* The screen you see when there is no profile yet: tap yours. Profiles with a password ask for it. */
+async function showPicker() {
+  if (picking) return;
+  picking = true;
+  routeSeq++;
+  if (cleanup) { cleanup(); cleanup = null; }
+  document.body.classList.remove("running", "saving");
+  document.body.classList.add("picking");
+  setPhase(null);
+  document.getElementById("who").hidden = true;
+  const back = profile ? '<p><button class="link-btn" id="pick-cancel">Stay as ' + esc(profile.name) + "</button></p>" : "";
+  const leave = () => { picking = false; document.body.classList.remove("picking"); };
+  $view.innerHTML = '<p class="empty" role="status">Loading profiles...</p>';
+  let people;
+  try { people = await api("GET", "/api/profiles"); } catch (err) {
+    picking = false;
+    $view.innerHTML = `<p>Couldn't load the profiles: ${esc(explain(err))} Check your connection and reload.</p>`;
+    return;
+  }
+  const signedIn = (r) => {
+    profile = r.profile; profileCount = r.profile_count; leave(); drawWho();
+    const page = location.hash.replace(/^#\//, "").split("/")[0];
+    if (!["home", "exercises", "playlists", "history", "profile"].includes(page)) history.replaceState(null, "", "#/home");
+    route();
+  };
+  const tiles = () => {
+    $view.innerHTML = `<div class="picker"><h1>Who's working out?</h1>
+      <p>Tap your name.</p>
+      <div class="tiles">${people.map((p) => `<button class="tile" data-id="${p.id}" aria-label="${esc(p.name)}${p.has_password ? ", needs a password" : ""}">
+        ${avatar(p, "lg")}<span class="tname">${esc(p.name)}</span>${p.has_password ? `<span class="lock muted">${LOCK}Password</span>` : ""}</button>`).join("")}</div>
+      ${back}</div>`;
+    document.getElementById("pick-cancel")?.addEventListener("click", () => { leave(); drawWho(); route(); });
+    $view.querySelectorAll(".tile").forEach((b) => (b.onclick = () => choose(people.find((p) => p.id == b.dataset.id), b)));
+  };
+  const choose = async (p, tile) => {
+    if (!p.has_password) {
+      tile.disabled = true;
+      try { signedIn(await api("POST", "/api/login", { profile_id: p.id })); }
+      catch (err) { tile.disabled = false; if (err.status === 404) { people = people.filter((x) => x.id !== p.id); tiles(); } toast(explain(err)); }
+      return;
+    }
+    passwordScreen(p);
+  };
+  const passwordScreen = (p, note) => {
+    $view.innerHTML = `<form class="picker" id="pw-form" novalidate>
+      ${avatar(p, "lg")}<h1 style="margin-top:.6rem">${esc(p.name)}</h1>
+      <div class="field" style="margin-top:1.2rem"><label for="pw">Password</label>
+        <input id="pw" type="password" autocomplete="current-password" required></div>
+      <p class="error" id="pw-msg" role="alert">${esc(note || "")}</p>
+      <div class="actions" style="margin-top:.4rem"><button class="primary" type="submit" id="pw-go">Sign in</button>
+        <button type="button" class="quiet" id="pw-back">Back</button></div></form>`;
+    const input = document.getElementById("pw"), msg = document.getElementById("pw-msg"), go = document.getElementById("pw-go");
+    input.focus();
+    document.getElementById("pw-back").onclick = tiles;
+    /* After too many wrong tries the server asks for a wait; count it down here so the button comes back on its own. */
+    let wait = null;
+    const hold = (seconds) => {
+      clearInterval(wait);
+      let left = seconds; go.disabled = true;
+      const show = () => { msg.textContent = `Too many wrong passwords. Try again in ${left} ${left === 1 ? "second" : "seconds"}.`; };
+      show();
+      wait = setInterval(() => { left -= 1; if (left <= 0) { clearInterval(wait); go.disabled = false; msg.textContent = ""; } else show(); }, 1000);
+    };
+    document.getElementById("pw-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (go.disabled) return;
+      if (!input.value) { msg.textContent = "Enter the password."; return; }
+      go.disabled = true; msg.textContent = "";
+      try { clearInterval(wait); signedIn(await api("POST", "/api/login", { profile_id: p.id, password: input.value })); }
+      catch (err) {
+        go.disabled = false; input.value = ""; input.focus();
+        if (err.info && err.info.retry_after) hold(err.info.retry_after); else msg.textContent = explain(err);
+      }
+    };
+  };
+  tiles();
+}
+
 /* ---------------- router ---------------- */
 let cleanup = null;
 /* Every navigation bumps this. A slow page that finishes loading after you've moved on checks it and stays quiet. */
@@ -141,6 +258,7 @@ function setPhase(name) {
   if (name) document.body.classList.add("phase-" + name);
 }
 function route() {
+  if (!profile || picking) return; // the picker is showing, or we're still finding out who this is
   routeSeq++;
   if (cleanup) { cleanup(); cleanup = null; }
   document.body.classList.remove("running", "saving");
@@ -152,12 +270,24 @@ function route() {
     a.classList.toggle("active", on);
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   });
-  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun };
+  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, profile: viewProfile };
   window.scrollTo(0, 0);
-  (views[page] || viewHome)(arg).catch((e) => { $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
+  (views[page] || viewHome)(arg).catch((e) => { if (e.needsLogin) return; $view.innerHTML = `<p>Couldn't load this page: ${esc(e.message)}. Check your connection and reload.</p>`; });
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("DOMContentLoaded", route);
+/* Find out who this browser is signed in as, then show the app (or the picker). */
+async function boot() {
+  try {
+    const me = await api("GET", "/api/me");
+    if (!me.profile) return showPicker();
+    profile = me.profile; profileCount = me.profile_count;
+    drawWho();
+    route();
+  } catch (err) {
+    if (!err.needsLogin) $view.innerHTML = `<p>Couldn't load PT Tracker: ${esc(explain(err))} Check your connection and reload.</p>`;
+  }
+}
+window.addEventListener("DOMContentLoaded", boot);
 
 /* ---------------- today ---------------- */
 function headline(h) {
@@ -196,14 +326,14 @@ async function viewHome() {
   const shown = todayNames.slice(0, 4), more = todayNames.length - shown.length;
   const todayLine = todayNames.length ? `<p class="today-line">Today: ${esc(list(more ? [...shown, `${more} more`] : shown))}</p>` : "";
   const daysDone = h.week_days.length, goalMet = daysDone >= h.weekly_goal;
-  const unsaved = readPending();
+  const unsaved = readPending().filter((w) => w.profile == null || w.profile === profile.id); // not someone else's workout
   const NOTICE_KEY = "pt-notice-seen";
   let noticeSeen = false;
   try { noticeSeen = localStorage.getItem(NOTICE_KEY) === "1"; } catch (_) { /* storage blocked: just show it each time */ }
   $view.innerHTML = `
     ${noticeSeen ? "" : `<div class="panel" id="notice" role="note"><b>Before you start</b>
       <p>PT Tracker only keeps track of your exercises. It is not medical advice. Check with your doctor or physical therapist before starting any exercise program, and stop if something hurts.</p>
-      <p>There is no login. Keep it on your home network, or reach it through a VPN.</p>
+      <p>Profiles keep each person's history apart, but they are not a lock: a profile without a password opens with one tap. Keep this on your home network, or reach it through a VPN.</p>
       <div class="actions" style="margin-top:.6rem"><button class="small" id="notice-ok">Got it</button></div></div>`}
     ${unsaved.map((w) => `<div class="panel" data-pending="${esc(w.id)}"><b>A workout didn't save</b>
       <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}. It's stored on this phone.</p>
@@ -251,7 +381,8 @@ async function viewExercises() {
   if (seq !== routeSeq) return;
   const reload = async () => { [exercises, bp] = await Promise.all([api("GET", "/api/exercises"), api("GET", "/api/body_parts")]); };
   const numVal = (v) => (v === "" || v == null ? null : Number(v));
-  const blank = { name: "", sets: 1, reps: null, reps_max: null, hold_seconds: null, duration_seconds: null, per_side: false, weight_lbs: null, notes: "", parts: [] };
+  const blank = { name: "", sets: 1, reps: null, reps_max: null, hold_seconds: null, duration_seconds: null, per_side: false, weight_lbs: null, notes: "", parts: [], shared: false };
+  const admin = profile.is_admin;
 
   const draw = (mode, draft, error) => {
     if (seq !== routeSeq) return; // the person has moved to another page
@@ -274,6 +405,8 @@ async function viewExercises() {
         <p class="hint">Fill in Hold to count down each rep (with Reps set, every set is that many holds in a row), or Duration for one countdown per set. Leave both empty and the timer shows your reps and waits for you to tap Done. Leave everything empty for a simple tap-when-finished exercise.</p>
         <label class="check-line"><input type="checkbox" name="per_side" ${e.per_side ? "checked" : ""}> Do each set on both sides (left, then right)</label>
         <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(e.notes)}</textarea></div>
+        ${multi() && (!editing || editing.mine) ? scopeField(e.shared) : ""}
+        ${editing && !editing.mine ? `<p class="hint">${editing.owner_name ? `Made by ${esc(editing.owner_name)}. ` : "A starter exercise. "}You can change it because you're an admin.</p>` : ""}
         <div class="field"><label id="parts-label">Body parts</label>
           <div class="checks" role="group" aria-labelledby="parts-label">${bp.parts.map((p) => `
             <label class="toggle"><input type="checkbox" name="part" value="${p.id}" ${e.parts.includes(p.id) ? "checked" : ""}>
@@ -291,27 +424,29 @@ async function viewExercises() {
       ${form}
       ${exercises.length ? `<div class="rows" style="margin-top:1.2rem">${exercises.map((x) => `
         <div class="item"><div class="body"><div class="title">${esc(x.name)}</div><div class="muted">${exSummary(x)}</div>
-          ${x.notes ? `<div class="muted">${esc(x.notes)}</div>` : ""}${partChips(x.parts, bp.parts)}</div>
+          ${x.notes ? `<div class="muted">${esc(x.notes)}</div>` : ""}${partChips(x.parts, bp.parts)}${scopeLine(x)}</div>
           <div class="tools" style="flex-direction:column;align-items:stretch">
             <button class="small" data-log="${x.id}" aria-label="Log ${esc(x.name)} as done today">Log</button>
-            <button class="small quiet" data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
-            <button class="small danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button></div></div>`).join("")}</div>`
+            ${x.can_edit ? `<button class="small quiet" data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
+            <button class="small danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button>` : ""}</div></div>`).join("")}</div>`
         : '<p class="empty">No exercises yet. Add your first one.</p>'}
       <div id="parts-manager"></div>
-      <div class="section-head"><h2>Backup and restore</h2></div>
-      <p class="muted" style="margin-top:-.4rem">The backup file holds everything: exercises, playlists, body parts and history. Keep a copy somewhere safe.</p>
+      <div class="section-head"><h2>Profiles</h2></div>
+      <p class="muted" style="margin-top:-.4rem">You are using the profile <b>${esc(profile.name)}</b>. ${multi() ? "Each profile keeps its own history, weekly goal and personal exercises." : "Add a profile for someone else, or put a password on yours."}</p>
+      <a class="btn" href="#/profile">${admin ? "Profiles and passwords" : "Your profile and password"}</a>
+      ${admin ? `<div class="section-head"><h2>Backup and restore</h2></div>
+      <p class="muted" style="margin-top:-.4rem">The backup file holds everything: exercises, playlists, body parts, profiles and history. Keep a copy somewhere safe.</p>
       <a class="btn" href="/api/export/backup.db" download>Download backup file</a>
       <h3>Restore from a backup file</h3>
-      <p>Restoring replaces everything in the app with what's in the file. Your current data is saved first, so you can undo it under Earlier versions.</p>
+      <p>Restoring replaces everything in the app with what's in the file. Your current data is saved first, so you can undo it under Earlier versions. Everyone is signed out afterwards.</p>
       <div class="field"><label for="restore-file">Backup file (pt.db)</label>
         <input id="restore-file" type="file" accept=".db,application/vnd.sqlite3,application/octet-stream"></div>
       <button id="restore-btn">Restore from file</button>
       <p id="restore-msg" role="status"></p>
-      <div id="restore-points"></div>
+      <div id="restore-points"></div>` : ""}
       <p class="muted" id="app-version" style="margin-top:2rem"></p>`;
     drawParts();
-    bindRestore();
-    loadPoints();
+    if (admin) { bindRestore(); loadPoints(); }
     api("GET", "/api/version").then((v) => { const el = document.getElementById("app-version"); if (el) el.textContent = `PT Tracker ${v.version}`; }, () => {});
 
     document.getElementById("new")?.addEventListener("click", () => { draw("new"); document.getElementById("f-name").focus(); });
@@ -323,6 +458,7 @@ async function viewExercises() {
         hold_seconds: numVal(fd.get("hold_seconds")), duration_seconds: numVal(fd.get("duration_seconds")),
         weight_lbs: numVal(fd.get("weight_lbs")), per_side: f.per_side.checked, notes: fd.get("notes"),
         parts: fd.getAll("part").map(Number),
+        ...(fd.has("shared") ? { shared: fd.get("shared") === "1" } : {}), // only when the choice is on the form
       };
     };
     document.getElementById("addpart")?.addEventListener("click", async (ev) => {
@@ -422,12 +558,14 @@ async function viewExercises() {
       <div class="section-head"><h2>Body parts</h2></div>
       <p class="muted" style="margin-top:-.4rem">Tag exercises with body parts. History uses these colors so you can see arm days, leg days and combos at a glance.</p>
       <div id="parts-error" class="error" role="alert"></div>
-      <div class="rows">${bp.parts.map((p) => `
+      ${admin ? "" : '<p class="hint" style="margin:0 0 .6rem">Anyone can add a body part. Only an admin can rename, recolor or delete them.</p>'}
+      <div class="rows">${bp.parts.map((p) => (admin ? `
         <div class="part-row" data-id="${p.id}"><i class="swatch" style="background:${colorVar(p.color)}"></i>
           <input value="${esc(p.name)}" aria-label="Body part name" data-name>
           <select aria-label="Color for ${esc(p.name)}" data-color>${colorOptions(p.color)}</select>
           <button class="small" data-save>Save</button>
-          <button class="small danger" data-remove aria-label="Delete ${esc(p.name)}">Delete</button></div>`).join("")}</div>
+          <button class="small danger" data-remove aria-label="Delete ${esc(p.name)}">Delete</button></div>`
+        : `<div class="part-row"><i class="swatch" style="background:${colorVar(p.color)}"></i><span>${esc(p.name)}</span></div>`)).join("")}</div>
       <div class="part-row"><i class="swatch" style="background:var(--line)"></i>
         <input id="np-name" placeholder="New body part" aria-label="New body part name">
         <select id="np-color" aria-label="Color for new body part">${colorOptions(bp.colors.find((c) => !bp.parts.some((p) => p.color === c)) || "blue")}</select>
@@ -466,11 +604,11 @@ async function viewPlaylists() {
       <div class="actions" style="margin:1rem 0 1.4rem"><button class="primary" id="new">New playlist</button></div>
       ${playlists.length ? `<div class="rows">${playlists.map((p) => `
         <div class="item"><div class="body"><div class="title">${esc(p.name)}</div><div class="muted">${playlistMeta(p)}</div>
-          <div class="muted">${p.items.map((i) => esc(i.name)).join(", ") || "No exercises yet"}</div></div>
+          <div class="muted">${p.items.map((i) => esc(i.name)).join(", ") || "No exercises yet"}</div>${scopeLine(p)}</div>
           <div class="tools" style="flex-direction:column;align-items:stretch">
             <a class="btn primary small" href="#/run/${p.id}">Start</a>
-            <button class="small quiet" data-edit="${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>
-            <button class="small danger" data-del="${p.id}" aria-label="Delete ${esc(p.name)}">Delete</button></div></div>`).join("")}</div>`
+            ${p.can_edit ? `<button class="small quiet" data-edit="${p.id}" aria-label="Edit ${esc(p.name)}">Edit</button>
+            <button class="small danger" data-del="${p.id}" aria-label="Delete ${esc(p.name)}">Delete</button>` : ""}</div></div>`).join("")}</div>`
         : '<p class="empty">No playlists yet. Create one to run your exercises with the timer.</p>'}`;
     document.getElementById("new").onclick = () => drawEditor(null);
     $view.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => drawEditor(playlists.find((p) => p.id == b.dataset.edit))));
@@ -481,13 +619,19 @@ async function viewPlaylists() {
   const drawEditor = (existing) => {
     let ids = existing ? existing.items.map((i) => i.id) : [];
     let name = existing ? existing.name : "";
+    let shared = existing ? existing.shared : !multi(); // with several profiles a new playlist starts out personal
+    const askScope = multi() && (!existing || existing.mine);
     const byId = Object.fromEntries(exercises.map((e) => [e.id, e]));
     const render = () => {
       if (seq !== routeSeq) return;
+      // a playlist for everyone can only hold exercises everyone can see
+      const choices = shared ? exercises.filter((e) => e.shared) : exercises;
+      const blocked = shared ? ids.map((id) => byId[id]).filter((e) => e && !e.shared) : [];
       $view.innerHTML = `
         <h1>${existing ? "Edit playlist" : "New playlist"}</h1>
         <div class="field" style="margin-top:1.2rem"><label for="pname">Name</label>
           <input id="pname" value="${esc(name)}" placeholder="Morning shoulder routine"></div>
+        ${askScope ? scopeField(shared) : existing && !existing.mine ? `<p class="hint">Made by ${esc(existing.owner_name || "no one (a starter playlist)")}. You can change it because you're an admin.</p>` : ""}
         <h3>Order</h3>
         ${ids.length ? `<div class="rows">${ids.map((id, i) => `
           <div class="item"><div class="body"><div class="title">${i + 1}. ${esc(byId[id]?.name)}</div>
@@ -496,13 +640,15 @@ async function viewPlaylists() {
               <button class="small quiet" data-down="${i}" ${i === ids.length - 1 ? "disabled" : ""} aria-label="Move down">Down</button>
               <button class="small danger" data-rm="${i}" aria-label="Remove from playlist">Remove</button></div></div>`).join("")}</div>`
           : '<p class="empty">Nothing here yet. Add an exercise below.</p>'}
-        ${exercises.length ? `<div class="field" style="margin-top:1.2rem"><label for="addsel">Add an exercise</label>
-          <div style="display:flex;gap:.6rem"><select id="addsel">${exercises.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+        ${choices.length ? `<div class="field" style="margin-top:1.2rem"><label for="addsel">Add an exercise</label>
+          <div style="display:flex;gap:.6rem"><select id="addsel">${choices.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
           <button id="add">Add</button></div></div>`
           : '<p class="hint">Create exercises first on the Exercises tab.</p>'}
-        <div class="actions"><button class="primary" id="save">Save playlist</button><button class="quiet" id="cancel">Cancel</button></div>`;
+        ${blocked.length ? `<p class="error" role="alert">Only you can see ${esc(list(blocked.map((e) => e.name)))}, so ${blocked.length === 1 ? "it" : "they"} can't be in a playlist for everyone. Remove ${blocked.length === 1 ? "it" : "them"}, or choose Only me.</p>` : ""}
+        <div class="actions"><button class="primary" id="save" ${blocked.length ? "disabled" : ""}>Save playlist</button><button class="quiet" id="cancel">Cancel</button></div>`;
       const q = (sel) => $view.querySelectorAll(sel);
       const keep = () => { name = document.getElementById("pname").value; };
+      q('input[name="shared"]').forEach((r) => (r.onchange = () => { keep(); shared = r.value === "1"; render(); }));
       q("[data-up]").forEach((b) => (b.onclick = () => { keep(); const i = +b.dataset.up; [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; render(); }));
       q("[data-down]").forEach((b) => (b.onclick = () => { keep(); const i = +b.dataset.down; [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; render(); }));
       q("[data-rm]").forEach((b) => (b.onclick = () => { keep(); ids.splice(+b.dataset.rm, 1); render(); }));
@@ -514,11 +660,15 @@ async function viewPlaylists() {
         const btn = ev.currentTarget;
         if (btn.disabled) return;
         btn.disabled = true;
-        const body = { name: name.trim(), exercise_ids: ids };
+        const body = { name: name.trim(), exercise_ids: ids, ...(askScope ? { shared } : {}) };
         try {
           if (existing) await api("PUT", `/api/playlists/${existing.id}`, body); else await api("POST", "/api/playlists", body);
           reopen();
-        } catch (err) { btn.disabled = false; alert(`Couldn't save the playlist: ${err.message}. Check your connection and try again.`); }
+        } catch (err) {
+          btn.disabled = false;
+          if (err.needsLogin) return;
+          alert(err instanceof TypeError ? "Couldn't save the playlist. Check your connection and try again." : `Couldn't save the playlist: ${err.message}`);
+        }
       };
     };
     render();
@@ -598,6 +748,117 @@ async function viewHistory(selected) {
   }));
 }
 
+/* ---------------- profile: your name and password, and (for an admin) everyone else ---------------- */
+async function viewProfile() {
+  const seq = routeSeq;
+  const [me, people] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/profiles")]);
+  if (seq !== routeSeq) return;
+  profile = me.profile; profileCount = me.profile_count; drawWho();
+  const reopen = () => { if (seq === routeSeq) viewProfile(); };
+  /* Run a change, tell the person how it went, and redraw the page with the new state. */
+  const act = async (request, done) => {
+    try { await request; toast(done); reopen(); } catch (err) { if (!err.needsLogin) toast(explain(err)); }
+  };
+  const others = people.filter((p) => p.id !== profile.id);
+  const kind = (p) => [p.is_admin ? "Admin" : "", p.has_password ? "password on" : "no password"].filter(Boolean).join(", ");
+
+  const passwordPanel = profile.has_password ? `
+      <form class="panel" id="pw-change" novalidate>
+        <h3 style="margin-top:0">Password</h3>
+        <div class="field"><label for="pw-cur">Current password</label><input id="pw-cur" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password"></div>
+        <p class="hint">At least 4 characters. Changing it signs you out on your other devices.</p>
+        <div class="actions" style="margin-top:0"><button class="primary" type="submit">Change password</button>
+          <button type="button" class="danger" id="pw-remove">Remove password</button></div></form>`
+    : `
+      <form class="panel" id="pw-add" novalidate>
+        <h3 style="margin-top:0">Add a password</h3>
+        <p class="hint" style="margin-top:0">Optional. Without one, anyone who can open PT Tracker can pick your profile and see your history.</p>
+        <div class="field"><label for="pw-new">Password</label><input id="pw-new" type="password" autocomplete="new-password"></div>
+        <div class="field"><label for="pw-again">Type it again</label><input id="pw-again" type="password" autocomplete="new-password"></div>
+        <div class="actions" style="margin-top:0"><button class="primary" type="submit">Add password</button></div></form>`;
+
+  const adminPanel = !profile.is_admin ? "" : `
+      <div class="section-head"><h2>Everyone</h2></div>
+      <p class="muted" style="margin-top:-.4rem">Admins can add and remove profiles, back up and restore, rename or delete body parts, and change exercises and playlists that other people shared.</p>
+      ${others.length ? `<div class="rows">${others.map((p) => `
+        <details class="person" data-id="${p.id}"><summary>${avatar(p, "sm")}<span class="pname">${esc(p.name)}</span><span class="muted">${esc(kind(p))}</span></summary>
+          <div class="person-body">
+            <div class="field"><label for="np-${p.id}">${p.has_password ? "Set a new password" : "Set a password"}</label>
+              <div class="inline-add" style="margin-top:0"><input id="np-${p.id}" type="password" autocomplete="new-password" data-pw>
+                <button class="small" data-setpw>Set</button></div></div>
+            <div class="actions" style="margin-top:0">
+              ${p.has_password ? '<button class="small" data-rmpw>Remove password</button>' : ""}
+              <button class="small" data-admin="${p.is_admin ? 0 : 1}">${p.is_admin ? "Make not an admin" : "Make an admin"}</button>
+              <button class="small danger" data-delete>Delete profile</button></div></div></details>`).join("")}</div>` : '<p class="empty">Nobody else yet.</p>'}
+      <form class="panel" id="add-person" style="margin-top:1.2rem" novalidate>
+        <h3 style="margin-top:0">Add a profile</h3>
+        <div class="field"><label for="ap-name">Name</label><input id="ap-name" maxlength="40" autocomplete="off"></div>
+        <div class="field"><label for="ap-pw">Password (optional)</label><input id="ap-pw" type="password" autocomplete="new-password"></div>
+        <label class="check-line"><input type="checkbox" id="ap-admin"> Make this person an admin</label>
+        <div class="actions" style="margin-top:0"><button class="primary" type="submit">Add profile</button></div></form>`;
+
+  $view.innerHTML = `
+    <div class="who-line">${avatar(profile, "lg")}<div><h1>${esc(profile.name)}</h1><div class="muted">${esc(kind(profile))}</div></div></div>
+    <form class="panel" id="rename" style="margin-top:1.4rem" novalidate>
+      <div class="field"><label for="pf-name">Name</label><input id="pf-name" value="${esc(profile.name)}" maxlength="40" autocomplete="off"></div>
+      <div class="actions" style="margin-top:0"><button class="primary" type="submit">Save name</button></div></form>
+    ${passwordPanel}
+    ${multi() ? '<div class="actions" style="margin-top:0"><button id="switch">Switch profile</button><button class="quiet" id="signout">Sign out</button></div>'
+      : profile.has_password ? '<div class="actions" style="margin-top:0"><button class="quiet" id="signout">Sign out</button></div>' : ""}
+    ${adminPanel}
+    <p style="margin-top:2rem"><a href="#/exercises">Back to Exercises</a></p>`;
+
+  const $ = (id) => document.getElementById(id);
+  const put = (id, body) => api("PUT", `/api/profiles/${id}`, body);
+  $("rename").onsubmit = (ev) => { ev.preventDefault(); act(put(profile.id, { name: $("pf-name").value }), "Name saved."); };
+  if ($("pw-change")) {
+    $("pw-change").onsubmit = (ev) => {
+      ev.preventDefault();
+      if (!$("pw-new").value) return toast("Type the new password first.");
+      act(put(profile.id, { current_password: $("pw-cur").value, new_password: $("pw-new").value }), "Password changed. Your other devices are signed out.");
+    };
+    $("pw-remove").onclick = () => {
+      if (!$("pw-cur").value) return toast("Type your current password first, then tap Remove password.");
+      if (confirm("Remove your password? Anyone who can open PT Tracker will be able to open your profile.")) act(put(profile.id, { current_password: $("pw-cur").value, remove_password: true }), "Password removed.");
+    };
+  } else {
+    $("pw-add").onsubmit = (ev) => {
+      ev.preventDefault();
+      if (!$("pw-new").value) return toast("Type a password first.");
+      if ($("pw-new").value !== $("pw-again").value) return toast("The two passwords don't match.");
+      act(put(profile.id, { new_password: $("pw-new").value }), "Password added.");
+    };
+  }
+  if ($("switch")) $("switch").onclick = () => showPicker();
+  if ($("signout")) $("signout").onclick = () => signOut();
+
+  $view.querySelectorAll("details.person").forEach((row) => {
+    const id = row.dataset.id, who = others.find((p) => p.id == id);
+    row.querySelector("[data-setpw]").onclick = (ev) => {
+      ev.preventDefault();
+      const pw = row.querySelector("[data-pw]").value;
+      if (!pw) return toast("Type a password first.");
+      act(put(id, { new_password: pw }), `Password set for ${who.name}. They are signed out everywhere.`);
+    };
+    row.querySelector("[data-rmpw]")?.addEventListener("click", () => act(put(id, { remove_password: true }), `Password removed for ${who.name}.`));
+    row.querySelector("[data-admin]").onclick = (ev) => act(put(id, { is_admin: ev.currentTarget.dataset.admin === "1" }), "Saved.");
+    row.querySelector("[data-delete]").onclick = () => {
+      if (confirm(`Delete ${who.name}?\n\nTheir history, goal, and any exercises and playlists only they can see are deleted. Anything they shared stays for everyone.`)) {
+        act(api("DELETE", `/api/profiles/${id}`), `${who.name} was deleted.`);
+      }
+    };
+  });
+  if ($("add-person")) {
+    $("add-person").onsubmit = (ev) => {
+      ev.preventDefault();
+      const name = $("ap-name").value.trim();
+      if (!name) return toast("Enter a name for the profile.");
+      act(api("POST", "/api/profiles", { name, password: $("ap-pw").value || undefined, is_admin: $("ap-admin").checked }), `${name} was added.`);
+    };
+  }
+}
+
 /* ---------------- workout runner ----------------
    Steps: for each exercise a "next" screen, then its runs. A run is one set (or one side of a set).
    Timed runs get a REST_SECONDS rest before the next run of the same exercise. */
@@ -634,7 +895,7 @@ async function viewRun(id) {
   const remainingSec = () => Math.max(0, Math.ceil((R.paused ? R.remMs : R.endAt - Date.now()) / 1000));
 
   const workoutRecord = () => ({
-    id: R.workoutId, date: R.date, playlist_name: p.name,
+    id: R.workoutId, date: R.date, playlist_name: p.name, profile: profile.id,
     entries: p.items
       .map((e, i) => ({ exercise_id: e.id, sets_done: Math.ceil(R.runsDone[i] / sidesOf(e).length) }))
       .filter((e) => e.sets_done > 0),
