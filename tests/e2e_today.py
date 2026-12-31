@@ -277,6 +277,19 @@ try:
         check(today_rows() == [], "and OK removes it")
         ctx.close()
 
+        # a timer entry that did every planned set is the same thing a tick makes, so unticking it asks nothing, and ticking again puts back the same entry
+        log(TODAY.isoformat(), "One", [names[0]], sets=2)
+        ctx, page = new_page(accept=False)
+        page.evaluate(f"sheetChoice = {one}; sheetChoiceFor = profile.id; viewHome()"); page.wait_for_function("document.querySelector('.sheet-head').textContent === 'One'")
+        before = [(r["name"], r["sets"], r["playlist"]) for r in today_rows()]
+        page.locator("[data-tick]").first.uncheck(); wait_rows(0, "unticked")
+        page.wait_for_function("!document.querySelector('[data-tick]:disabled')")
+        page.locator("[data-tick]").first.check(); wait_rows(1, "re-ticked")
+        after = [(r["name"], r["sets"], r["playlist"]) for r in today_rows()]
+        check(before == after and before[0][1] == 2, f"a completed timer entry can be unticked and ticked again and comes back the same ({before} -> {after})")
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+        ctx.close()
+
         # a page that fails to load after you have moved on must not draw over where you are now
         ctx, page = new_page()
         held_bp = []

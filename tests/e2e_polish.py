@@ -241,7 +241,9 @@ try:
         page.unroute("**/api/logs")
 
         # ============ 8. audio comes back after an interruption (phone call, Siri)
-        page.goto(f"{BASE}/#/home"); page.wait_for_selector(".week")
+        # Start from a fresh page: a hash change doesn't reload it, and the chime on the Done screen above schedules beeps up to
+        # 360 ms ahead that would otherwise land on the pretend audio context below and add to its counts.
+        page.goto(f"{BASE}/#/home"); page.reload(); page.wait_for_selector(".week")
         page.goto(f"{BASE}/#/run/{pl_two}"); page.wait_for_selector(".runner"); tap("Start")
         # Headless Edge sometimes flips the page between visible and hidden on its own, and the app (rightly) revives the audio
         # when that happens, which would add to the counts below. Block real visibility events here; the synthetic one this test sends is let through.
