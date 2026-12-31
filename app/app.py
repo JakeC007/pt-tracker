@@ -1,4 +1,5 @@
 import datetime as dt
+import functools
 import json
 import os
 import sqlite3
@@ -7,11 +8,12 @@ from urllib.parse import urlparse
 
 from flask import Flask, Response, g, jsonify, request, send_from_directory
 
+import auth
 import exports
 import restore
-from schema import COLORS, SCHEMA, SCHEMA_VERSION
+from schema import COLORS, migrate
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("PT_DB", os.path.join(BASE, "data", "pt.db"))
 # Starter data, loaded once on the first start. PT_SEED_DIR points at a different folder (the tests use their own).
@@ -37,9 +39,9 @@ def too_large(_):
 
 @app.before_request
 def refuse_cross_site_writes():
-    """The app has no login, so without this any web page open in a browser on the same network could
-    send it writes (including a restore upload). Browsers label such requests; refuse them.
-    Reads are untouched, and so are non-browser clients (curl, scripts), which send neither header."""
+    """A browser sends its cookies (and, on a home network, can reach this app) from any web page that is open,
+    so without this such a page could send writes, including a restore upload. Browsers label those requests;
+    refuse them. Reads are untouched, and so are non-browser clients (curl, scripts), which send neither header."""
     if request.method in ("GET", "HEAD", "OPTIONS"):
         return None
     site = request.headers.get("Sec-Fetch-Site")
@@ -54,7 +56,41 @@ def refuse_cross_site_writes():
         return None
     return jsonify(error="Cross-site request blocked."), 403
 
-# (schema lives in schema.py so restore.py can use it without importing the web app)
+
+# Reachable without being signed in: the profile picker needs these.
+PUBLIC_API = {("GET", "/api/version"), ("GET", "/api/profiles"), ("GET", "/api/me"),
+              ("POST", "/api/login"), ("POST", "/api/logout")}
+
+
+@app.before_request
+def identify():
+    """Work out which profile is asking: the one in the session cookie, or, when there is exactly one profile
+    and it has no password, that one (so a single-person install works as before, with nothing to tap).
+    Everything under /api/ except PUBLIC_API needs a profile."""
+    g.profile = None
+    g.token = request.cookies.get(auth.COOKIE)
+    g.implicit = False
+    if not request.path.startswith("/api/"):
+        return None
+    g.profile = auth.session_profile(db(), g.token)
+    if g.profile is None:
+        only = db().execute("SELECT * FROM profiles ORDER BY id LIMIT 2").fetchall()
+        if len(only) == 1 and not only[0]["password_hash"]:
+            g.profile, g.implicit = only[0], True
+    if g.profile is None and (request.method, request.path) not in PUBLIC_API:
+        return jsonify(error="Choose a profile to continue.", needs_login=True), 401
+    return None
+
+
+@app.after_request
+def no_store(resp):
+    """Answers differ by who is asking, so a browser must never reuse one for another profile."""
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+# (schema and migrations live in schema.py so restore.py can use them without importing the web app)
 
 
 # ---------- database ----------
@@ -145,9 +181,7 @@ def _seed(conn):
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = connect()
-    conn.executescript(SCHEMA)
-    if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    migrate(conn)  # new database, version 1 database, or current: all end up on the current layout
     seed_if_first_run(conn)
     conn.close()
 
@@ -185,11 +219,59 @@ def parts_for(exercise_ids):
 
 
 def with_parts(exercise_rows):
+    """Adds the body-part ids and, for the signed-in profile: whether it may edit the exercise, and whether it is theirs."""
     pm = parts_for([e["id"] for e in exercise_rows])
     for e in exercise_rows:
         e["per_side"] = bool(e["per_side"])
         e["parts"] = pm.get(e["id"], [])
+        e["can_edit"] = can_edit(e)
+        e["mine"] = e["created_by"] == me()["id"]
+        e["shared"] = bool(e["shared"])
     return exercise_rows
+
+
+# ---------- profiles: who is asking, and what they may touch ----------
+def me():
+    return g.profile
+
+
+def admin_required(view):
+    """Only an admin profile may call this. (Runs after identify(), so a profile is always set here.)"""
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        if not me()["is_admin"]:
+            return jsonify(error="Only an admin can do that."), 403
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def public_profile(p):
+    """What the browser may know about a profile. Never the password hash."""
+    return {"id": p["id"], "name": p["name"], "has_password": bool(p["password_hash"]),
+            "is_admin": bool(p["is_admin"]), "weekly_goal": p["weekly_goal"]}
+
+
+def profile_count():
+    return db().execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+
+
+def visible(table, alias=""):
+    """SQL for 'this row is shared, or mine'. The caller passes me()['id'] as the one parameter."""
+    a = f"{alias}." if alias else ""
+    return f"({a}shared = 1 OR {a}created_by = ?)"
+
+
+def can_edit(row):
+    """Creator and admin may change a shared item; only the creator may change a personal one."""
+    return bool(me()["is_admin"] and row["shared"]) or row["created_by"] == me()["id"]
+
+
+def want_shared(data, current=None):
+    """The 'who can see this' choice from the request. Anything unrecognised keeps the current value,
+    or means shared for a new item (what the app did before profiles existed)."""
+    if "shared" not in data:
+        return 1 if current is None else current
+    return 1 if data.get("shared") else 0
 
 
 # ---------- pages ----------
@@ -236,6 +318,7 @@ def create_body_part():
 
 
 @app.put("/api/body_parts/<int:pid>")
+@admin_required
 def update_body_part(pid):
     data = request.get_json(force=True, silent=True) or {}
     name = (data.get("name") or "").strip()[:40]
@@ -250,6 +333,7 @@ def update_body_part(pid):
 
 
 @app.delete("/api/body_parts/<int:pid>")
+@admin_required
 def delete_body_part(pid):
     db().execute("DELETE FROM body_parts WHERE id = ?", (pid,))
     db().commit()
@@ -281,9 +365,21 @@ def save_exercise_parts(eid, part_ids):
         db().execute("INSERT INTO exercise_parts (exercise_id, part_id) VALUES (?,?)", (eid, pid))
 
 
+EXERCISE_SELECT = """SELECT e.*, o.name AS owner_name FROM exercises e
+                     LEFT JOIN profiles o ON o.id = e.created_by"""
+
+
+def visible_exercise(eid):
+    """The exercise, if it exists, isn't deleted, and this profile may see it. Otherwise None (the same
+    answer for 'not there' and 'someone else's personal one', so ids can't be used to probe)."""
+    return db().execute(f"{EXERCISE_SELECT} WHERE e.id = ? AND e.archived = 0 AND {visible('e')}",
+                        (eid, me()["id"])).fetchone()
+
+
 @app.get("/api/exercises")
 def list_exercises():
-    cur = db().execute("SELECT * FROM exercises WHERE archived = 0 ORDER BY name COLLATE NOCASE")
+    cur = db().execute(f"{EXERCISE_SELECT} WHERE e.archived = 0 AND {visible('e')} ORDER BY e.name COLLATE NOCASE",
+                       (me()["id"],))
     return jsonify(with_parts(rows(cur)))
 
 
@@ -295,8 +391,8 @@ def create_exercise():
         return jsonify(error="Enter a name for the exercise."), 400
     cur = db().execute(
         """INSERT INTO exercises (name, sets, reps, reps_max, hold_seconds, duration_seconds,
-                                  per_side, weight_lbs, notes) VALUES (?,?,?,?,?,?,?,?,?)""",
-        f,
+                                  per_side, weight_lbs, notes, shared, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        f + (want_shared(data), me()["id"]),
     )
     save_exercise_parts(cur.lastrowid, data.get("parts"))
     db().commit()
@@ -306,13 +402,31 @@ def create_exercise():
 @app.put("/api/exercises/<int:eid>")
 def update_exercise(eid):
     data = request.get_json(force=True, silent=True) or {}
+    current = visible_exercise(eid)
+    if current is None:
+        return jsonify(error="That exercise isn't there any more."), 404
+    if not can_edit(current):
+        return jsonify(error="Only the person who made this exercise, or an admin, can change it."), 403
     f = exercise_fields(data)
     if not f:
         return jsonify(error="Enter a name for the exercise."), 400
+    shared = want_shared(data, current["shared"])
+    if shared != current["shared"]:
+        if current["created_by"] != me()["id"]:
+            return jsonify(error="Only the person who made this exercise can change who can see it."), 403
+        if not shared:
+            # Making it personal would pull it out from under anyone else's playlist, and out of shared playlists.
+            clash = db().execute(
+                """SELECT 1 FROM playlist_items pi JOIN playlists pl ON pl.id = pi.playlist_id
+                   WHERE pi.exercise_id = ? AND (pl.shared = 1 OR pl.created_by IS NOT ?) LIMIT 1""",
+                (eid, me()["id"])).fetchone()
+            if clash:
+                return jsonify(error="This exercise is in a shared playlist or in someone else's playlist. "
+                                     "Take it out of those first, or keep it shared."), 409
     db().execute(
         """UPDATE exercises SET name=?, sets=?, reps=?, reps_max=?, hold_seconds=?, duration_seconds=?,
-                                per_side=?, weight_lbs=?, notes=? WHERE id=?""",
-        f + (eid,),
+                                per_side=?, weight_lbs=?, notes=?, shared=? WHERE id=?""",
+        f + (shared, eid),
     )
     save_exercise_parts(eid, data.get("parts"))
     db().commit()
@@ -321,6 +435,11 @@ def update_exercise(eid):
 
 @app.delete("/api/exercises/<int:eid>")
 def delete_exercise(eid):
+    current = visible_exercise(eid)
+    if current is None:
+        return jsonify(error="That exercise isn't there any more."), 404
+    if not can_edit(current):
+        return jsonify(error="Only the person who made this exercise, or an admin, can delete it."), 403
     # Soft-delete so history keeps its references; drop from playlists.
     db().execute("UPDATE exercises SET archived = 1 WHERE id = ?", (eid,))
     db().execute("DELETE FROM playlist_items WHERE exercise_id = ?", (eid,))
@@ -329,32 +448,56 @@ def delete_exercise(eid):
 
 
 # ---------- playlists ----------
-def load_playlist(pid):
-    p = db().execute("SELECT * FROM playlists WHERE id = ?", (pid,)).fetchone()
-    if not p:
-        return None
+PLAYLIST_SELECT = """SELECT pl.*, o.name AS owner_name FROM playlists pl
+                     LEFT JOIN profiles o ON o.id = pl.created_by"""
+
+
+def visible_playlist(pid):
+    return db().execute(f"{PLAYLIST_SELECT} WHERE pl.id = ? AND {visible('pl')}", (pid, me()["id"])).fetchone()
+
+
+def load_playlist(p):
+    """A playlist row (from PLAYLIST_SELECT) with its exercises, as the signed-in profile sees them."""
     items = rows(
         db().execute(
-            """SELECT e.* FROM playlist_items pi JOIN exercises e ON e.id = pi.exercise_id
-               WHERE pi.playlist_id = ? ORDER BY pi.position, pi.id""",
-            (pid,),
+            f"""SELECT e.*, o.name AS owner_name FROM playlist_items pi JOIN exercises e ON e.id = pi.exercise_id
+                LEFT JOIN profiles o ON o.id = e.created_by
+                WHERE pi.playlist_id = ? AND e.archived = 0 AND {visible('e')} ORDER BY pi.position, pi.id""",
+            (p["id"], me()["id"]),
         )
     )
-    return {"id": p["id"], "name": p["name"], "items": with_parts(items)}
+    return {"id": p["id"], "name": p["name"], "items": with_parts(items), "shared": bool(p["shared"]),
+            "can_edit": can_edit(p), "mine": p["created_by"] == me()["id"], "owner_name": p["owner_name"]}
+
+
+def clean_item_ids(raw, shared):
+    """The exercise ids for a playlist, in order, or (None, message) if one can't be used: it has to exist, not be
+    deleted, and be visible to this profile; and a playlist shared with everyone can only hold shared exercises."""
+    ids = []
+    for value in raw or []:
+        eid = num(value)
+        if eid is None:
+            return None, "One of those exercises isn't valid."
+        ex = visible_exercise(eid)
+        if ex is None:
+            return None, "One of those exercises isn't there any more."
+        if shared and not ex["shared"]:
+            return None, (f'"{ex["name"]}" is only visible to you, so it can\'t go in a playlist that everyone can see. '
+                          "Share the exercise, or keep the playlist personal.")
+        ids.append(eid)
+    return ids, None
 
 
 def save_items(pid, exercise_ids):
     db().execute("DELETE FROM playlist_items WHERE playlist_id = ?", (pid,))
     for pos, eid in enumerate(exercise_ids):
-        db().execute(
-            "INSERT INTO playlist_items (playlist_id, exercise_id, position) VALUES (?,?,?)", (pid, int(eid), pos)
-        )
+        db().execute("INSERT INTO playlist_items (playlist_id, exercise_id, position) VALUES (?,?,?)", (pid, eid, pos))
 
 
 @app.get("/api/playlists")
 def list_playlists():
-    ids = [r["id"] for r in db().execute("SELECT id FROM playlists ORDER BY name COLLATE NOCASE")]
-    return jsonify([load_playlist(i) for i in ids])
+    cur = db().execute(f"{PLAYLIST_SELECT} WHERE {visible('pl')} ORDER BY pl.name COLLATE NOCASE", (me()["id"],))
+    return jsonify([load_playlist(p) for p in cur.fetchall()])
 
 
 @app.post("/api/playlists")
@@ -363,8 +506,12 @@ def create_playlist():
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify(error="Enter a name for the playlist."), 400
-    cur = db().execute("INSERT INTO playlists (name) VALUES (?)", (name[:120],))
-    save_items(cur.lastrowid, data.get("exercise_ids") or [])
+    shared = want_shared(data)
+    ids, problem = clean_item_ids(data.get("exercise_ids"), shared)
+    if problem:
+        return jsonify(error=problem), 400
+    cur = db().execute("INSERT INTO playlists (name, shared, created_by) VALUES (?,?,?)", (name[:120], shared, me()["id"]))
+    save_items(cur.lastrowid, ids)
     db().commit()
     return jsonify(id=cur.lastrowid), 201
 
@@ -372,17 +519,34 @@ def create_playlist():
 @app.put("/api/playlists/<int:pid>")
 def update_playlist(pid):
     data = request.get_json(force=True, silent=True) or {}
+    current = visible_playlist(pid)
+    if current is None:
+        return jsonify(error="That playlist isn't there any more."), 404
+    if not can_edit(current):
+        return jsonify(error="Only the person who made this playlist, or an admin, can change it."), 403
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify(error="Enter a name for the playlist."), 400
-    db().execute("UPDATE playlists SET name = ? WHERE id = ?", (name[:120], pid))
-    save_items(pid, data.get("exercise_ids") or [])
+    shared = want_shared(data, current["shared"])
+    if shared != current["shared"] and current["created_by"] != me()["id"]:
+        return jsonify(error="Only the person who made this playlist can change who can see it."), 403
+    # A playlist the editor can't see parts of (someone else's personal exercise can't be in a shared one) is never saved.
+    ids, problem = clean_item_ids(data.get("exercise_ids"), shared)
+    if problem:
+        return jsonify(error=problem), 400
+    db().execute("UPDATE playlists SET name = ?, shared = ? WHERE id = ?", (name[:120], shared, pid))
+    save_items(pid, ids)
     db().commit()
     return jsonify(ok=True)
 
 
 @app.delete("/api/playlists/<int:pid>")
 def delete_playlist(pid):
+    current = visible_playlist(pid)
+    if current is None:
+        return jsonify(error="That playlist isn't there any more."), 404
+    if not can_edit(current):
+        return jsonify(error="Only the person who made this playlist, or an admin, can delete it."), 403
     db().execute("DELETE FROM playlists WHERE id = ?", (pid,))
     db().commit()
     return jsonify(ok=True)
@@ -400,10 +564,11 @@ def csv_download(body, name):
 
 @app.get("/api/export/history.csv")
 def export_history():
-    return csv_download(exports.history_csv(db()), "pt-history")
+    return csv_download(exports.history_csv(db(), me()["id"]), "pt-history")
 
 
 @app.get("/api/export/backup.db")
+@admin_required
 def export_backup():
     """A full, consistent copy of the database: everything the restore page can bring back."""
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -435,6 +600,7 @@ def save_upload(folder):
 
 
 @app.post("/api/restore/inspect")
+@admin_required
 def restore_inspect():
     """Step 1: say what is inside the chosen file, without changing anything."""
     with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
@@ -446,6 +612,7 @@ def restore_inspect():
 
 
 @app.post("/api/restore")
+@admin_required
 def restore_apply():
     """Step 2: replace everything with the chosen backup. The current data is saved first."""
     with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
@@ -457,12 +624,14 @@ def restore_apply():
 
 
 @app.get("/api/restore/points")
+@admin_required
 def restore_points():
     """Copies of the data saved just before each earlier restore, newest first."""
     return jsonify(points=restore.list_points(DB_PATH))
 
 
 @app.post("/api/restore/point")
+@admin_required
 def restore_point():
     """Go back to one of those copies. Same safety net as any restore: the current data is saved first."""
     data = request.get_json(force=True, silent=True) or {}
@@ -498,7 +667,8 @@ def create_logs():
         sets_done = num(e.get("sets_done"), 0, 99) or 0
         if sets_done < 1:
             continue
-        ex = db().execute("SELECT id, name FROM exercises WHERE id = ?", (num(e.get("exercise_id")),)).fetchone()
+        ex = db().execute(f"SELECT id, name FROM exercises e WHERE id = ? AND {visible('e')}",
+                          (num(e.get("exercise_id")), me()["id"])).fetchone()
         if not ex:
             continue
         snapshot = [
@@ -507,9 +677,9 @@ def create_logs():
             if pid in parts
         ]
         db().execute(
-            """INSERT INTO history (log_date, exercise_id, exercise_name, sets_done, parts, playlist_name, logged_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (date, ex["id"], ex["name"], sets_done, json.dumps(snapshot), data.get("playlist_name"), now),
+            """INSERT INTO history (log_date, exercise_id, exercise_name, sets_done, parts, playlist_name, logged_at, profile_id)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (date, ex["id"], ex["name"], sets_done, json.dumps(snapshot), data.get("playlist_name"), now, me()["id"]),
         )
         count += 1
     db().commit()
@@ -518,14 +688,14 @@ def create_logs():
 
 @app.delete("/api/logs/<int:lid>")
 def delete_log(lid):
-    db().execute("DELETE FROM history WHERE id = ?", (lid,))
+    # Only your own entries. Someone else's id matches nothing, and looks exactly like an id already deleted.
+    db().execute("DELETE FROM history WHERE id = ? AND profile_id = ?", (lid, me()["id"]))
     db().commit()
     return jsonify(ok=True)
 
 
 def get_goal():
-    r = db().execute("SELECT value FROM settings WHERE key = 'weekly_goal'").fetchone()
-    return num(r["value"], 1, 7) or 4 if r else 4
+    return num(me()["weekly_goal"], 1, 7) or 4
 
 
 @app.put("/api/settings")
@@ -537,11 +707,7 @@ def put_settings():
         goal = 0
     if not 1 <= goal <= 7:
         return jsonify(error="Enter a whole number from 1 to 7."), 400
-    db().execute(
-        "INSERT INTO settings (key, value) VALUES ('weekly_goal', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (str(goal),),
-    )
+    db().execute("UPDATE profiles SET weekly_goal = ? WHERE id = ?", (goal, me()["id"]))
     db().commit()
     return jsonify(ok=True)
 
@@ -555,7 +721,7 @@ def history():
         return jsonify(error="Bad date."), 400
 
     per_day = {}
-    for r in db().execute("SELECT * FROM history ORDER BY log_date, id"):
+    for r in db().execute("SELECT * FROM history WHERE profile_id = ? ORDER BY log_date, id", (me()["id"],)):
         day = per_day.setdefault(r["log_date"], {"sets": 0, "names": set(), "parts": {}, "items": []})
         parts = json.loads(r["parts"])
         day["sets"] += r["sets_done"]
@@ -624,6 +790,195 @@ def history():
         days=out_days,
         summary=summary,
     )
+
+
+# ---------- profiles and sign-in ----------
+def set_session_cookie(resp, token):
+    # Secure only when the page itself came over HTTPS (directly, or through a proxy that says so)
+    secure = request.is_secure or request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower() == "https"
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.COOKIE_DAYS * 86400, httponly=True, samesite="Lax",
+                    secure=secure, path="/")
+    return resp
+
+
+def clean_name(raw):
+    """A profile name: one line, printable characters, 1 to 40 of them. Returns (name, problem)."""
+    name = "".join(ch for ch in " ".join(str(raw or "").split()) if ch.isprintable())[:40].strip()
+    return (name, None) if name else (None, "Enter a name for the profile.")
+
+
+def other_admin_exists(pid):
+    return db().execute("SELECT 1 FROM profiles WHERE is_admin = 1 AND id != ?", (pid,)).fetchone() is not None
+
+
+def too_many_tries(profile_id):
+    wait = auth.retry_after(db(), profile_id)
+    if not wait:
+        return None
+    return jsonify(error=f"Too many wrong passwords. Try again in {wait} seconds.", retry_after=wait), 429
+
+
+@app.get("/api/me")
+def whoami():
+    """Who is this browser signed in as? profile is null when it needs to pick one. A browser that is only let in
+    because there is a single profile with no password gets a real session now, so it stays signed in as that
+    profile on the day a second profile is added."""
+    p = g.profile
+    if p is None:
+        return jsonify(profile=None)
+    resp = jsonify(profile=public_profile(p), profile_count=profile_count())
+    if g.implicit:
+        token = auth.start_session(db(), p["id"])
+        auth.limit_sessions(db(), p["id"])
+        db().commit()
+        set_session_cookie(resp, token)
+    return resp
+
+
+@app.get("/api/profiles")
+def list_profiles():
+    """The picker's tiles: names only. This is public, like on Jellyfin, and never includes password hashes."""
+    cur = db().execute("SELECT id, name, password_hash, is_admin FROM profiles ORDER BY name COLLATE NOCASE")
+    return jsonify([{"id": r["id"], "name": r["name"], "has_password": bool(r["password_hash"]),
+                     "is_admin": bool(r["is_admin"])} for r in cur])
+
+
+@app.post("/api/login")
+def login():
+    data = request.get_json(force=True, silent=True) or {}
+    p = db().execute("SELECT * FROM profiles WHERE id = ?", (num(data.get("profile_id")),)).fetchone()
+    if p is None:
+        return jsonify(error="That profile isn't there any more."), 404
+    if p["password_hash"]:
+        if not data.get("password"):  # nothing was guessed, so it doesn't count as a wrong try
+            return jsonify(error="Enter the password.", needs_password=True), 401
+        blocked = too_many_tries(p["id"])
+        if blocked:
+            return blocked
+        if not auth.verify_password(data.get("password"), p["password_hash"]):
+            delay = auth.record_failure(db(), p["id"])
+            db().commit()
+            return jsonify(error="That password isn't right.", retry_after=delay), 401
+        auth.clear_failures(db(), p["id"])
+    auth.end_session(db(), g.token)  # this browser is switching profile: drop its old session
+    token = auth.start_session(db(), p["id"])
+    auth.limit_sessions(db(), p["id"])
+    auth.prune_sessions(db())
+    db().commit()
+    return set_session_cookie(jsonify(profile=public_profile(p), profile_count=profile_count()), token)
+
+
+@app.post("/api/logout")
+def logout():
+    auth.end_session(db(), g.token)
+    db().commit()
+    resp = jsonify(ok=True)
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+@app.post("/api/profiles")
+@admin_required
+def create_profile():
+    data = request.get_json(force=True, silent=True) or {}
+    name, problem = clean_name(data.get("name"))
+    password = data.get("password")
+    if not problem and password:
+        problem = auth.password_problem(password)
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        cur = db().execute(
+            "INSERT INTO profiles (name, password_hash, is_admin, created_at) VALUES (?,?,?,?)",
+            (name, auth.hash_password(password) if password else None, 1 if data.get("is_admin") else 0,
+             dt.datetime.now().isoformat(timespec="seconds")))
+    except sqlite3.IntegrityError:
+        return jsonify(error=f'There is already a profile called "{name}".'), 400
+    db().commit()
+    return jsonify(id=cur.lastrowid), 201
+
+
+@app.put("/api/profiles/<int:pid>")
+def update_profile(pid):
+    """Rename, set or remove a password, or (admin only) change who is an admin. You may change your own
+    profile; an admin may change anyone's. Changing your own existing password asks for the current one."""
+    data = request.get_json(force=True, silent=True) or {}
+    target = db().execute("SELECT * FROM profiles WHERE id = ?", (pid,)).fetchone()
+    is_self = target is not None and target["id"] == me()["id"]
+    if target is None or not (is_self or me()["is_admin"]):
+        # a non-admin asking about someone else gets the same answer as for an id that doesn't exist
+        return jsonify(error="That profile isn't there."), 404
+
+    if "name" in data:
+        name, problem = clean_name(data.get("name"))
+        if problem:
+            return jsonify(error=problem), 400
+    else:
+        name = target["name"]
+
+    if "is_admin" in data and bool(data.get("is_admin")) != bool(target["is_admin"]):
+        if not me()["is_admin"]:
+            return jsonify(error="Only an admin can change who is an admin."), 403
+        if target["is_admin"] and not other_admin_exists(pid):
+            return jsonify(error="There has to be at least one admin."), 400
+        make_admin = 1 if data.get("is_admin") else 0
+    else:
+        make_admin = target["is_admin"]
+
+    new_hash, signed_out_elsewhere = target["password_hash"], False
+    new_password, remove = data.get("new_password"), bool(data.get("remove_password"))
+    if new_password or remove:
+        if target["password_hash"] and is_self:
+            blocked = too_many_tries(pid)
+            if blocked:
+                return blocked
+            if not auth.verify_password(data.get("current_password"), target["password_hash"]):
+                delay = auth.record_failure(db(), pid)
+                db().commit()
+                return jsonify(error="Your current password isn't right.", retry_after=delay), 401
+            auth.clear_failures(db(), pid)
+        if new_password:
+            problem = auth.password_problem(new_password)
+            if problem:
+                return jsonify(error=problem), 400
+            new_hash, signed_out_elsewhere = auth.hash_password(new_password), True
+        else:
+            new_hash = None
+
+    try:
+        db().execute("UPDATE profiles SET name = ?, is_admin = ?, password_hash = ? WHERE id = ?",
+                     (name, make_admin, new_hash, pid))
+    except sqlite3.IntegrityError:
+        db().rollback()
+        return jsonify(error=f'There is already a profile called "{name}".'), 400
+    if signed_out_elsewhere:  # a new password signs that profile out of every other browser
+        auth.end_other_sessions(db(), pid, keep_token=g.token if is_self else None)
+    db().commit()
+    return jsonify(ok=True)
+
+
+@app.delete("/api/profiles/<int:pid>")
+@admin_required
+def delete_profile(pid):
+    target = db().execute("SELECT * FROM profiles WHERE id = ?", (pid,)).fetchone()
+    if target is None:
+        return jsonify(error="That profile isn't there any more."), 404
+    if profile_count() <= 1:
+        return jsonify(error="You can't delete the only profile."), 400
+    if target["is_admin"] and not other_admin_exists(pid):
+        return jsonify(error="You can't delete the only admin. Make someone else an admin first."), 400
+    # Their personal exercises and playlists go with them. Everything they shared stays for the others
+    # (its creator becomes empty, so only an admin can change it). Their history and sign-ins are removed by the database.
+    db().execute("DELETE FROM playlists WHERE created_by = ? AND shared = 0", (pid,))
+    db().execute("DELETE FROM playlist_items WHERE exercise_id IN "
+                 "(SELECT id FROM exercises WHERE created_by = ? AND shared = 0)", (pid,))
+    db().execute("UPDATE exercises SET archived = 1 WHERE created_by = ? AND shared = 0", (pid,))
+    db().execute("DELETE FROM profiles WHERE id = ?", (pid,))
+    db().commit()
+    resp = jsonify(ok=True)
+    if pid == me()["id"]:
+        resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
 
 
 if __name__ == "__main__":

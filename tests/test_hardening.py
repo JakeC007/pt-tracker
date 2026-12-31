@@ -19,6 +19,7 @@ os.environ["PT_DB"] = APPDB
 sys.path.insert(0, APP)
 import app as A  # noqa: E402
 import restore as R  # noqa: E402
+import schema as S  # noqa: E402
 
 failures = []
 def check(cond, msg):
@@ -57,7 +58,7 @@ class SlowAfterFlagCheck(sqlite3.Connection):
             time.sleep(0.4)
         return cur
 slow_db = os.path.join(tmp, "slow", "pt.db"); os.makedirs(os.path.dirname(slow_db))
-sc = sqlite3.connect(slow_db); sc.executescript(A.SCHEMA); sc.commit(); sc.close()
+sc = sqlite3.connect(slow_db); S.migrate(sc); sc.close()
 errors = []
 def seed_once():
     conn = sqlite3.connect(slow_db, factory=SlowAfterFlagCheck, timeout=10)

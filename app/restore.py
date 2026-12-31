@@ -20,7 +20,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exports  # noqa: E402
-from schema import COLORS, SCHEMA, SCHEMA_VERSION  # noqa: E402
+from schema import COLORS, SCHEMA_VERSION, migrate  # noqa: E402
 
 DEFAULT_DB = os.environ.get("PT_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pt.db"))
 KEEP_RESTORE_POINTS = 5   # always keep at least this many
@@ -38,6 +38,12 @@ REQUIRED_COLUMNS = {
     "playlist_items": {"id", "playlist_id", "exercise_id", "position"},
     "history": {"id", "log_date", "exercise_id", "exercise_name", "sets_done", "parts", "playlist_name", "logged_at"},
     "settings": {"key", "value"},
+}
+# Version 1 backups have none of these tables. If a backup does have one, it has to be the real thing.
+PROFILE_COLUMNS = {
+    "profiles": {"id", "name", "password_hash", "is_admin", "weekly_goal"},
+    "sessions": {"token_hash", "profile_id", "last_seen"},
+    "login_failures": {"profile_id", "failures", "locked_until"},
 }
 
 
@@ -71,6 +77,9 @@ def inspect(path):
             if not needed <= have:
                 raise RestoreError(f'That backup has an unexpected layout ("{table}" is missing '
                                    f'{", ".join(sorted(needed - have))}).')
+        for table, needed in PROFILE_COLUMNS.items():
+            if table in tables and not needed <= {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                raise RestoreError(f'That backup has an unexpected layout ("{table}" is not the one this version uses).')
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
             raise RestoreError("That backup was made by a newer version of PT Tracker. Update the app first.")
@@ -85,6 +94,8 @@ def inspect(path):
             "history_days": one("SELECT COUNT(DISTINCT log_date) FROM history"),
             "first_day": first,
             "last_day": last,
+            # a version 1 backup has no profiles; restoring it makes one
+            "profiles": one("SELECT COUNT(*) FROM profiles") if "profiles" in tables else 0,
         }
     finally:
         conn.close()
@@ -117,6 +128,8 @@ def describe(s):
     text = f'{s["exercises"]} exercises, {s["playlists"]} playlists, {s["history_entries"]} history entries'
     if s["first_day"]:
         text += f' on {s["history_days"]} days ({s["first_day"]} to {s["last_day"]})'
+    if s.get("profiles", 0) > 1:
+        text += f' for {s["profiles"]} profiles'
     return text
 
 
@@ -169,10 +182,15 @@ def apply(db_path, backup_path):
     dst = sqlite3.connect(db_path)
     try:
         src.backup(dst)
-        dst.executescript(SCHEMA)  # adds anything a slightly older backup doesn't have
+        migrate(dst)  # brings an older backup (no profiles yet) up to this version; adds what's missing
         # Without this flag the app would re-add the starter exercises on its next start.
         dst.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('seeded', '1')")
-        dst.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # Nobody stays signed in across a restore: the people (and their ids) may be different now.
+        dst.execute("DELETE FROM sessions")
+        dst.execute("DELETE FROM login_failures")
+        # History must belong to someone or nobody could see it.
+        dst.execute("UPDATE history SET profile_id = (SELECT id FROM profiles WHERE is_admin = 1 ORDER BY id LIMIT 1) "
+                    "WHERE profile_id IS NULL")
         dst.commit()
         if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RestoreError("The restored database failed its integrity check. Your previous data is saved at "

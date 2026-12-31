@@ -31,10 +31,14 @@ def _part_names(raw):
         return ""
 
 
-def history_csv(conn):
+def history_csv(conn, profile_id=None):
+    """One profile's history (the app always passes one), or everything when profile_id is None."""
     conn.row_factory = sqlite3.Row
     rows = []
-    for h in conn.execute("SELECT * FROM history ORDER BY log_date, id"):
+    sql, args = "SELECT * FROM history ORDER BY log_date, id", ()
+    if profile_id is not None:
+        sql, args = "SELECT * FROM history WHERE profile_id = ? ORDER BY log_date, id", (profile_id,)
+    for h in conn.execute(sql, args):
         body = _part_names(h["parts"])
         rows.append([h["log_date"], _text(h["exercise_name"]), h["sets_done"], _text(body),
                      _text(h["playlist_name"]), h["logged_at"]])
