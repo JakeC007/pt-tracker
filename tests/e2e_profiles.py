@@ -67,8 +67,10 @@ try:
         check("pt_session" in cookies and cookies["pt_session"]["httpOnly"] and cookies["pt_session"]["sameSite"] == "Lax",
               "the browser was given a session cookie it can't read from scripts")
         open_page("exercises", "#new")
-        check(not visible('input[name="shared"]') and "Backup and restore" in text("#view") and not visible(".scope"),
-              "...no sharing choice, no labels, and the admin sections are there")
+        check(not visible('input[name="shared"]') and not visible(".scope"), "...no sharing choice and no labels")
+        open_page("settings", "#restore-btn")
+        check("Export and import" in text("#view") and "Everyone" in text("#view"), "...and the admin sections are under Settings")
+        open_page("exercises", "#new")
         page.click("#new")
         check(page.locator('input[name="shared"]').count() == 0, "...the exercise form has no 'who can see this' choice")
         page.click("#cancel")
@@ -98,8 +100,10 @@ try:
         page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#new")
         names = page.locator(".item .title").all_inner_texts()
         check("Me only move" not in names and "Me shared move" in names, f"Sam sees Me's shared exercise but not their personal one")
-        check("Backup and restore" not in text("#view") and "Your profile and password" in text("#view") and "rename, recolor or delete" in text("#view"),
+        open_page("settings", "#rename")
+        check("Restore from a backup file" not in text("#view") and "Only an admin can download a backup" in text("#view") and "Your profile" in text("#view") and "rename, recolor or delete" in text("#view"),
               "Sam (not an admin) doesn't see backup and restore, and body parts are read-only")
+        open_page("exercises", "#new")
         edit_buttons = page.locator(f".item:has(.title:text-is('Me shared move')) [data-edit]").count()
         check(edit_buttons == 0, "...and has no Edit or Delete on someone else's shared exercise")
         add_exercise("Sam only move")
@@ -199,10 +203,11 @@ try:
         admin_page.locator(".tile", has_text="Me").click(); admin_page.wait_for_selector("#who .who-name:has-text('Me')")
         gone = admin_page.evaluate(f"fetch('/api/profiles/{sam_id}', {{method: 'DELETE'}}).then(r => r.status)")
         check(gone == 200, "(setup) the admin deletes Sam from another device")
-        page.click("#nav a[href='#/exercises']")
+        page.click("#nav a[href='#/settings']")
         page.wait_for_function("(document.getElementById('toast') || {textContent: ''}).textContent.includes('now signed in as Me')")
         page.wait_for_function("document.getElementById('who').hidden")
-        check(not visible("#who") and "Backup and restore" in text("#view"),
+        page.wait_for_selector("#restore-btn")
+        check(not visible("#who") and "Restore from a backup file" in text("#view"),
               "Sam's phone is told it is Me now (the label goes away with one profile left) instead of showing Sam over Me's data")
         ctx2.close(); page2.close()
 

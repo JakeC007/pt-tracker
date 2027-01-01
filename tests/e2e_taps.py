@@ -135,6 +135,32 @@ try:
         check(page.inner_text(".runner h1") == "Tap three", "a second tap half a second later is a real second tap")
         ctx.close()
 
+        # ---- 5b. a skipped exercise gets an X in its box, not a tick
+        ctx, page = new_page()
+        run(page, taps)
+        page.click("#go"); page.wait_for_selector("#done"); time.sleep(.5)
+        marks = lambda: page.evaluate("[...document.querySelectorAll('.ticks .box')].map((b) => b.querySelector('svg.cross') ? 'x' : b.querySelector('svg.tick') ? 'tick' : '')")
+        check(marks() == ["", "", ""], f"before anything is skipped the boxes are empty ({marks()})")
+        page.click("#skipex"); page.wait_for_function("document.querySelector('.runner h1').textContent === 'Tap two'"); time.sleep(.5)
+        check(marks() == ["x", "", ""], f"skipping the first exercise puts an X in its box ({marks()})")
+        page.click("#go"); page.wait_for_selector("#done"); time.sleep(.5)   # each exercise opens on its own Start screen
+        for _ in range(3): page.click("#done"); time.sleep(.5)
+        page.wait_for_function("document.querySelector('.runner h1').textContent === 'Tap three'")
+        check(marks() == ["x", "tick", ""], f"an exercise you finish gets a tick, the skipped one keeps its X ({marks()})")
+        page.click("#quit"); page.wait_for_selector("text=Workout saved")
+        names = sorted(r["name"] for r in logged_today())
+        check(names == ["Tap two"], f"only the exercise that was done is logged ({names})")
+        for r in logged_today(): call("DELETE", f"/api/logs/{r['id']}")
+        ctx.close()
+        many = call("POST", "/api/playlists", {"name": "Nine", "exercise_ids": list(ex.values())[:9]})["id"]
+        ctx, page = new_page()
+        run(page, many)
+        page.click("#go"); page.wait_for_selector("#skipex"); time.sleep(.5)
+        page.click("#skipex"); time.sleep(.6)
+        seg = page.evaluate("[...document.querySelectorAll('.segs .seg')].map((e) => e.className.replace('seg', '').trim())")
+        check(seg[0] == "skipped" and seg[1] == "now" and "done" not in seg, f"with nine exercises the bar marks the skipped one differently from a done one ({seg[:3]})")
+        ctx.close()
+
         # ---- 6. a long name with no spaces doesn't widen any page
         for w in (390, 320):
             ctx, page = new_page(w=w, h=844, guard=0)
@@ -142,7 +168,7 @@ try:
                                        "entries": [{"exercise_id": longex, "sets_done": 2}]})
             def wide(): return page.evaluate("document.documentElement.scrollWidth - innerWidth")
             for name, url, sel in [("Today", "#/home", ".week"), ("Exercises", "#/exercises", "#new"), ("Playlists", "#/playlists", "#new"),
-                                   ("History", "#/history", ".stat"), ("the start screen", f"#/run/{longpl}", "#go")]:
+                                   ("History", "#/history", ".stat"), ("Settings", "#/settings", "#rename"), ("the start screen", f"#/run/{longpl}", "#go")]:
                 page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#new")
                 page.goto(f"{BASE}/{url}"); page.wait_for_selector(sel); time.sleep(.3)
                 check(wide() <= 0, f"{w} px: {name} fits with a 100-character name ({wide()} px too wide)")
@@ -173,8 +199,8 @@ try:
         ctx, page = new_page(guard=0)
         lit = lambda: page.evaluate("[...document.querySelectorAll('#nav a.active')].map((a) => a.textContent.trim())")
         cur = lambda: page.evaluate("[...document.querySelectorAll('#nav a[aria-current]')].map((a) => a.textContent.trim())")
-        page.goto(f"{BASE}/#/profile"); page.wait_for_selector("text=Profile", timeout=5000); time.sleep(.3)
-        check(lit() == ["Exercises"] and cur() == [], f"the profile page lights Exercises without calling it the current page ({lit()}, {cur()})")
+        page.goto(f"{BASE}/#/profile"); page.wait_for_selector("#rename", timeout=5000); time.sleep(.3)
+        check(lit() == ["Settings"] and cur() == ["Settings"], f"the old profile address shows Settings and lights its tab ({lit()}, {cur()})")
         page.goto(f"{BASE}/#/nowhere"); page.wait_for_selector(".week"); time.sleep(.3)
         check(lit() == ["Today"], f"an unknown address shows Today and lights its tab ({lit()})")
         page.goto(f"{BASE}/#/history"); page.wait_for_selector(".stat"); time.sleep(.3)

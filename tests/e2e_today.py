@@ -290,6 +290,27 @@ try:
         for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
         ctx.close()
 
+        # an exercise skipped in the workout screen shows an X in its box on Today, until it is done
+        serial[0] += 1
+        call("POST", "/api/logs", {"date": TODAY.isoformat(), "workout_id": f"skip{serial[0]}", "playlist_name": "One", "entries": [], "skipped": [ex[names[0]], ex[names[1]]]})
+        ctx, page = new_page()
+        page.evaluate(f"sheetChoice = {one}; sheetChoiceFor = profile.id; viewHome()"); page.wait_for_function("document.querySelector('.sheet-head').textContent === 'One'")
+        cells = lambda: page.evaluate("[...document.querySelectorAll('.cells li')].map((li) => [li.classList.contains('skipped'), li.querySelector('.done').firstChild.textContent.trim() || li.querySelector('.done span[id]')?.textContent, getComputedStyle(li.querySelector('.tick')).visibility, !!li.querySelector('svg.cross'), li.querySelector('input').checked])")
+        c = cells()
+        check([x[0] for x in c] == [True, True, False, False] and all(x[3] for x in c[:2]) and not any(x[3] for x in c[2:]), f"the two skipped exercises have an X, the others don't ({[x[0] for x in c]})")
+        check(all(x[2] == "visible" for x in c[:2]) and all(x[2] == "hidden" for x in c[2:]) and not any(x[4] for x in c), "the X shows, the empty boxes stay empty, and nothing is ticked")
+        check("Skipped" in page.locator(".cells li").first.inner_text() and "Done today" not in page.locator(".cells li").first.inner_text(), "the box says Skipped")
+        check(page.locator(".day.today .dot.done").count() == 0 and page.locator(".day.today .dot.pending").count() == 1, "skipping doesn't make today a workout day")
+        page.locator("[data-tick]").first.check(); wait_rows(1, "skip ticked")
+        page.wait_for_function("!document.querySelector('[data-tick]:disabled')")
+        c = cells()
+        check([x[0] for x in c] == [False, True, False, False] and c[0][4] and c[0][2] == "visible" and not c[0][3], "ticking a skipped box logs it and turns the X into a tick")
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+        serial[0] += 1
+        call("POST", "/api/logs", {"date": TODAY.isoformat(), "workout_id": f"skip{serial[0]}", "entries": [{"exercise_id": ex[names[1]], "sets_done": 1}]})   # clears the other skip
+        for r in today_rows(): call("DELETE", f"/api/logs/{r['id']}")
+        ctx.close()
+
         # a page that fails to load after you have moved on must not draw over where you are now
         ctx, page = new_page()
         held_bp = []

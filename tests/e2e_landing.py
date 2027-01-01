@@ -142,9 +142,9 @@ try:
         shot("3_week_dark"); page.emulate_media(color_scheme="light")
 
         # ---- the page still works for someone with no history at all
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#app-version")
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#app-version")
         page.wait_for_function("document.getElementById('app-version').textContent.length > 0")
-        check(re.fullmatch(r"PT Tracker \d+\.\d+\.\d+", page.inner_text("#app-version")) is not None, f"the version is shown on the Exercises page: {page.inner_text('#app-version')!r}")
+        check(re.fullmatch(r"PT Tracker \d+\.\d+\.\d+", page.inner_text("#app-version")) is not None, f"the version is shown on the Settings page: {page.inner_text('#app-version')!r}")
         check(not errors, f"no script errors {errors}")
         browser.close()
 

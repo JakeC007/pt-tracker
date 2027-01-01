@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- A Settings tab at the bottom. It holds your profile and password, the weekly goal, the other profiles (admins), body parts, Export and import (the history CSV, and for an admin the backup, restore and Earlier versions) and the version. These used to be at the bottom of the Exercises page, and the CSV link used to be on History. The old `#/profile` address still opens Settings.
+- History has a month calendar above the weekly tables: Sunday to Saturday, a solid circle on each day you worked out, today ringed, and arrows to go back a month. It isn't printed.
+- Each week's table in History lists only the exercises done that week, so a routine that changes from week to week leaves no empty rows. (It always worked this way; there is now a test for it.)
+- Skipping an exercise in the workout screen puts an X in its box instead of a tick, and the same X shows in that exercise's box on Today until you do it. Skipped exercises are saved with the workout in a small new table, so the database moves to version 3. A backup made by 0.3.0 can't be restored into 0.2.0; older backups still restore. A day with only skipped exercises isn't a workout day.
+- "Print for your next visit" says so when the iPhone home-screen app can't print (on some iOS versions `window.print()` does nothing there and Apple hasn't fixed it). It shows the address to open in Safari, where printing works. Nothing changes in a normal browser tab.
+- The tab bar has five tabs, with slightly smaller labels and less padding so they fit at 320 px.
+
 ## 0.2.0
 
 Profiles.

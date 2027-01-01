@@ -437,7 +437,7 @@ def make_v1(path):
 v1 = make_v1(os.path.join(tmp, "v1", "pt.db"))
 conn = sqlite3.connect(v1)
 S.migrate(conn)
-check(conn.execute("PRAGMA user_version").fetchone()[0] == 2, "migration sets the new version")
+check(conn.execute("PRAGMA user_version").fetchone()[0] == S.SCHEMA_VERSION, "migration sets the new version")
 check(conn.execute("SELECT name, is_admin, weekly_goal, password_hash FROM profiles").fetchall() == [("Me", 1, 5, None)],
       "...creates one admin profile called Me with the old weekly goal and no password")
 check(conn.execute("SELECT COUNT(*) FROM history WHERE profile_id = 1").fetchone()[0] == 2, "...and gives it all the history")
@@ -446,7 +446,7 @@ check(conn.execute("SELECT COUNT(*) FROM exercises WHERE shared = 1 AND created_
       "...and shares every existing exercise and playlist, owned by that profile")
 conn.execute("INSERT INTO exercises (name, shared) VALUES ('Starter later', 1)"); conn.commit()
 S.migrate(conn); S.migrate(conn)
-check(conn.execute("PRAGMA user_version").fetchone()[0] == 2 and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 1
+check(conn.execute("PRAGMA user_version").fetchone()[0] == S.SCHEMA_VERSION and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 1
       and conn.execute("SELECT created_by FROM exercises WHERE name = 'Starter later'").fetchone()[0] is None,
       "running it again changes nothing (items with no owner stay that way)")
 conn.close()
@@ -737,6 +737,54 @@ def made(value):
     return q("SELECT shared FROM exercises WHERE id = ?", body["id"])[0][0] if st == 201 else st
 check([made(v) for v in (True, 1, False, 0)] == [1, 1, 0, 0], "true/false and 1/0 mean what they say")
 check([made(v) for v in ("0", "1", "false", None, [], 1.5)] == [0] * 6, "text, null and other values are ignored (personal here, as there are several profiles)")
+
+# ======================================================================== skipped exercises (the X on Today)
+fresh()
+adm = signed_in(pid_of("Me"))
+go(adm, "post", "/api/profiles", json={"name": "Skipper"})
+skp = signed_in(pid_of("Skipper"))
+exs = names(adm)
+ea, eb, ec = [exs[n]["id"] for n in list(exs)[:3]]
+hist = lambda cl: cl.get("/api/history?today=2026-12-31").get_json()
+me_id = pid_of("Me")
+st, body, _ = go(adm, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk1", "entries": [{"exercise_id": ea, "sets_done": 2}],
+                                                 "skipped": [eb, ec, eb, "junk", None, 99999]})
+check(st == 201 and sorted(q("SELECT exercise_id FROM skips WHERE profile_id = ? AND log_date = '2026-12-31'", me_id)) == sorted([(eb,), (ec,)]),
+      "skipped exercises are saved with the workout (once each; junk and unknown ids are ignored)")
+check(hist(adm)["skips"] == {"2026-12-31": sorted([eb, ec])} and hist(skp)["skips"] == {}, "history lists them for the profile that skipped, and only that profile")
+check(len(hist(adm)["days"]["2026-12-31"]["items"]) == 1, "a skip is not a history entry")
+go(adm, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk2", "entries": [{"exercise_id": eb, "sets_done": 1}]})
+check(hist(adm)["skips"] == {"2026-12-31": [ec]}, "logging a skipped exercise that day takes its skip away")
+go(adm, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk3", "entries": [], "skipped": [ea, eb]})
+check(hist(adm)["skips"] == {"2026-12-31": [ec]}, "an exercise that was logged that day can't be marked skipped")
+go(adm, "post", "/api/logs", json={"date": "2026-12-30", "workout_id": "sk4", "entries": [], "skipped": [ec]})
+h2 = hist(adm)
+check(h2["skips"].get("2026-12-30") == [ec] and "2026-12-30" not in h2["days"] and h2["total_days"] == 1 and h2["streak"] == 1,
+      "a day with only skips is not a workout day (no streak, no tick)")
+st, body, _ = go(adm, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk1", "entries": [], "skipped": [eb]})
+check(body == {"logged": 0, "duplicate": True} and hist(adm)["skips"]["2026-12-31"] == [ec], "sending the same workout again changes nothing")
+st, body, _ = go(skp, "post", "/api/exercises", json={"name": "Skipper private", "sets": 1, "shared": False})
+private = body["id"]
+go(adm, "post", "/api/logs", json={"date": "2026-12-29", "workout_id": "sk5", "entries": [], "skipped": [private]})
+check(q("SELECT COUNT(*) FROM skips WHERE exercise_id = ?", private)[0][0] == 0, "an exercise you can't see can't be marked skipped")
+q("INSERT INTO skips (profile_id, log_date, exercise_id) VALUES (?, '2020-01-01', ?)", me_id, ea)
+go(adm, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk6", "entries": [], "skipped": []})
+check(q("SELECT COUNT(*) FROM skips WHERE log_date = '2020-01-01'")[0][0] == 0, "old skips are cleared out")
+go(skp, "post", "/api/logs", json={"date": "2026-12-31", "workout_id": "sk7", "entries": [], "skipped": [ea]})
+check(q("SELECT COUNT(*) FROM skips WHERE profile_id = ?", pid_of("Skipper"))[0][0] == 1, "(setup) the other profile skips one too")
+go(adm, "delete", f"/api/profiles/{pid_of('Skipper')}")
+check(q("SELECT COUNT(*) FROM skips WHERE profile_id NOT IN (SELECT id FROM profiles)")[0][0] == 0 and q("SELECT COUNT(*) FROM skips")[0][0] >= 1,
+      "deleting a profile takes its skips with it and leaves everyone else's")
+
+# a version 2 database (no skips table yet) is upgraded
+v2 = os.path.join(tmp, "v2skips", "pt.db"); os.makedirs(os.path.dirname(v2), exist_ok=True)
+conn = sqlite3.connect(v2); conn.executescript(S.SCHEMA)
+conn.execute("INSERT INTO profiles (name, is_admin, weekly_goal, created_at) VALUES ('Me', 1, 4, '2026-12-01T00:00:00')")
+conn.execute("DROP TABLE skips"); conn.execute("PRAGMA user_version = 2"); conn.commit()
+S.migrate(conn)
+check(conn.execute("PRAGMA user_version").fetchone()[0] == 3 and conn.execute("SELECT COUNT(*) FROM skips").fetchone()[0] == 0
+      and conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] == 1, "a version 2 database gets the skips table and keeps its profile")
+conn.close()
 
 print()
 print("ALL PASSED" if not failures else f"{len(failures)} FAILED:\n  " + "\n  ".join(failures))

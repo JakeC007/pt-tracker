@@ -16,11 +16,13 @@ It is built for a phone. Open it in the browser, then add it to your home screen
 
 You see your therapist, who gives you exercises. You add them on the Exercises page, put them in a playlist, and run the playlist at home. Adding one starts with a question, "How do you do it?": count reps, hold each rep, a timed set, or just do it. The form then asks only for the numbers that go with your answer, with big - and + buttons, and a line under them sums it up ("3 sets of 12, each side. About 3 min."). On the list, tap an exercise to open it and log it as done, edit it or delete it.
 
-The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. The number is big enough to read from a phone propped on the floor, and turning the phone on its side gives it the left half of the screen. Each playlist has its own paper colour, finished sets are ticked off, and rest is a gold page. It tries to keep the screen on while you work out (see the HTTPS note below).
+The runner shows one exercise at a time with a timer. Timed sets and holds count down. There is a 15 second rest between timed sets and between left and right sides, and you can pause or skip. The number is big enough to read from a phone propped on the floor, and turning the phone on its side gives it the left half of the screen. Each playlist has its own paper colour, finished sets are ticked off, and rest is a gold page. An exercise you skip gets an X in its box at the top instead of a tick. It tries to keep the screen on while you work out (see the HTTPS note below).
 
-The Today page is the playlist you used last, on its paper colour, with a big Start with the timer button. Under it is your week as seven boxes, your streak and a weekly goal you can change. A day you did something gets a tick in blue pen, and one exercise looks the same as ten. Each exercise on the playlist has a "Done today" box, so you can tick off something you did without the timer (untick it to take it back). The other playlists sit below, and "Use this" swaps one onto the page. Tap a ticked day to open it in History.
+The Today page is the playlist you used last, on its paper colour, with a big Start with the timer button. Under it is your week as seven boxes, your streak and a weekly goal you can change. A day you did something gets a tick in blue pen, and one exercise looks the same as ten. Each exercise on the playlist has a "Done today" box, so you can tick off something you did without the timer (untick it to take it back). If you skipped an exercise in the timer, its box shows an X until you do it. The other playlists sit below, and "Use this" swaps one onto the page. Tap a ticked day to open it in History.
 
-History has one table for each week, with your exercises down the side and the days across, and a tick where you did it. "Print for your next visit" prints the last four weeks on plain white paper, with no buttons, so you can bring it to an appointment. You can also download your history as a CSV file.
+History starts with a calendar for the month, Sunday to Saturday, with a solid circle on each day you worked out. Use the arrows to go back a month. Below it is one table for each week, with the exercises you did that week down the side and the days across, and a tick where you did it. If your routine changes from week to week, each week's table shows only what you did that week. "Print for your next visit" prints the last four weeks on plain white paper, with no buttons, so you can bring it to an appointment. Some iPhone versions can't print from the home-screen app. If yours can't, the page says so and shows the address to open in Safari, where it works.
+
+The Settings tab has your profile and password, the weekly goal, the body parts, the history as a CSV file, and the version. An admin also finds the other profiles, backup and restore there.
 
 A new install comes with 18 general starter exercises and 3 sample playlists, so you can try the runner straight away. Edit or delete them freely. Where they came from is in [docs/starter-exercises.md](docs/starter-exercises.md).
 
@@ -28,7 +30,7 @@ A new install comes with 18 general starter exercises and 3 sample playlists, so
 
 If you are the only user, you can ignore this. One profile with no password opens straight away, with no sign-in.
 
-Add a second profile (Exercises page, "Profiles and passwords") and each browser asks "Who's working out?" and you pick one. Each profile has its own history, weekly goal and CSV export. Exercises and playlists are either "Everyone" or "Only me". The person who made a shared one can change it, and so can an admin.
+Add a second profile (Settings tab, "Add a profile") and each browser asks "Who's working out?" and you pick one. Each profile has its own history, weekly goal and CSV export. Exercises and playlists are either "Everyone" or "Only me". The person who made a shared one can change it, and so can an admin.
 
 A password is optional. If you set one, it is stored as a salted scrypt hash. A browser that has signed in stays signed in for up to 400 days, and is signed out after 180 days without a visit. The browser keeps a cookie, and the database keeps only a hash of it. After 5 wrong passwords in a row that profile makes you wait 30 seconds, and the wait doubles with each further miss, up to 15 minutes. An admin can set a new password for someone who forgot theirs. Anyone who can reach the app can also keep a profile waiting by typing wrong passwords. The wait clears itself within 15 minutes, and people who are already signed in aren't affected.
 
@@ -92,7 +94,7 @@ The app listens on port 8000 on every address the container has, so anything tha
 
 ## Backup and restore
 
-Only an admin sees these. On the Exercises page, "Download backup file" gives you `pt.db`. "Restore from a backup file" shows what is inside the file and asks before it replaces anything. Bad or damaged files are refused before anything changes.
+Only an admin sees these. On the Settings tab, under "Export and import", "Download backup file" gives you `pt.db`. "Restore from a backup file" shows what is inside the file and asks before it replaces anything. Bad or damaged files are refused before anything changes.
 
 Every restore first saves your current data to `restore-points/` next to the database. The newest 5 are kept, plus anything from the last 30 days. To undo a restore, open "Earlier versions" under the restore button and tap "Go back to this". A restore signs everyone out, so people sign in again afterwards. It also brings back the profiles and passwords exactly as they were in the backup. A backup made before you set a password has none, so after restoring it anyone can open that profile, and the app warns you before it happens. A backup from an older version is upgraded as it goes in.
 
@@ -136,6 +138,8 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/e2e_exercises.py
     python tests/e2e_today.py
     python tests/e2e_taps.py
+    python tests/e2e_settings.py
+    python tests/e2e_calendar.py
     python tests/test_backup.py
     python tests/test_restore.py
     python tests/test_hardening.py

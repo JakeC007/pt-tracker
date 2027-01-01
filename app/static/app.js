@@ -59,7 +59,7 @@ const readPending = () => { try { return JSON.parse(localStorage.getItem(PENDING
 const writePending = (list) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(list)); } catch (_) { /* storage full or blocked */ } };
 const upsertPending = (w) => writePending([...readPending().filter((x) => x.id !== w.id), w]);
 const removePending = (id) => writePending(readPending().filter((x) => x.id !== id));
-const postWorkout = (w) => api("POST", "/api/logs", { date: w.date, workout_id: w.id, playlist_name: w.playlist_name, entries: w.entries, profile_id: w.profile }); // w.profile: who started it (older phones: none)
+const postWorkout = (w) => api("POST", "/api/logs", { date: w.date, workout_id: w.id, playlist_name: w.playlist_name, entries: w.entries, skipped: w.skipped || [], profile_id: w.profile }); // w.profile: who started it (older phones: none)
 const list = (names) => (names.length <= 1 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
 /* ---------------- exercise model ---------------- */
@@ -179,7 +179,7 @@ function drawWho() {
   const el = document.getElementById("who");
   if (!profile || !(multi() || profile.has_password)) { el.hidden = true; el.innerHTML = ""; return; }
   el.hidden = false;
-  el.innerHTML = `<a class="who-name" href="#/profile" aria-label="Name ${esc(profile.name)}, your profile">Name <span class="hand">${esc(profile.name)}</span></a>
+  el.innerHTML = `<a class="who-name" href="#/settings" aria-label="Name ${esc(profile.name)}, your profile">Name <span class="hand">${esc(profile.name)}</span></a>
     <button class="link-btn" id="who-switch">${multi() ? "Switch profile" : "Sign out"}</button>`;
   document.getElementById("who-switch").onclick = () => (multi() ? showPicker() : signOut());
 }
@@ -289,14 +289,15 @@ function route() {
   document.body.classList.remove("running", "saving");
   setPhase(null);
   const hash = location.hash.replace(/^#/, "") || "/home";
-  const [, page, arg] = hash.split("/");
+  let [, page, arg] = hash.split("/");
+  if (page === "profile") page = "settings"; // the old address of this page
   if (page !== "home" && page !== "run" && hash !== "/") delete document.body.dataset.paper; // Today and the workout screen set their own, so keep it for them (no flash of white)
-  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, profile: viewProfile };
+  const views = { home: viewHome, exercises: viewExercises, playlists: viewPlaylists, history: viewHistory, run: viewRun, settings: viewSettings };
   document.querySelectorAll("#nav a").forEach((a) => {
     const href = a.getAttribute("href");
     const on = href === "#/" + page;
-    /* the profile page is reached from Exercises and an unknown address shows Today, so those light that tab (without claiming it's the current page) */
-    const lit = on || href === (page === "profile" ? "#/exercises" : views[page] ? null : "#/home");
+    /* an unknown address shows Today, so it lights that tab (without claiming it's the current page) */
+    const lit = on || href === (views[page] ? null : "#/home");
     a.classList.toggle("active", lit);
     on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   });
@@ -386,6 +387,7 @@ async function viewHome() {
     }
     return `<li class="day ${isToday ? "today" : ""}"><span class="letter" aria-hidden="true">${letters[i]}</span>${mark}</li>`;
   }).join("");
+  const skippedToday = new Set((h.skips && h.skips[h.today]) || []);
   const todayNames = [...new Set(doneToday.map((r) => r.name))];
   const shown = todayNames.slice(0, 4), more = todayNames.length - shown.length;
   const todayLine = todayNames.length ? `<p class="today-line">Today: ${esc(list(more ? [...shown, `${more} more`] : shown))}</p>` : "";
@@ -397,9 +399,10 @@ async function viewHome() {
   const cells = sheet && sheet.items.length ? `<ol class="cells" aria-label="${esc(sheet.name)}, tick what you have done today">${sheet.items.map((x, i) => {
       const saving = ticking.has(x.id); // being saved right now: show what it is becoming, and don't take another tap yet
       const done = saving ? ticking.get(x.id) : doneToday.some((r) => r.exercise_id === x.id);
-      return `<li><label><b>${i + 1}. ${esc(x.name)}</b><span class="dose">${esc(exSummary(x))}</span>
-        <input type="checkbox" data-tick="${x.id}" ${done ? "checked" : ""} ${saving ? "disabled" : ""} aria-label="${esc(x.name)}, done today">
-        <span class="done">Done today<span class="box">${tickSvg(i)}</span></span></label></li>`;
+      const skipped = !done && !saving && skippedToday.has(x.id); // skipped in the workout screen and not logged since
+      return `<li${skipped ? ' class="skipped"' : ""}><label><b>${i + 1}. ${esc(x.name)}</b><span class="dose">${esc(exSummary(x))}</span>
+        <input type="checkbox" data-tick="${x.id}" ${done ? "checked" : ""} ${saving ? "disabled" : ""} aria-label="${esc(x.name)}, done today"${skipped ? ` aria-describedby="skip-${x.id}"` : ""}>
+        <span class="done">${skipped ? `<span id="skip-${x.id}">Skipped</span>` : "Done today"}<span class="box">${skipped ? xSvg(i) : tickSvg(i)}</span></span></label></li>`;
     }).join("")}</ol>` : sheet ? `<p class="sheet-empty">This playlist has no exercises yet. <a href="#/playlists">Add some</a>.</p>` : "";
   const others = playlists.filter((q) => !sheet || q.id !== sheet.id);
   $view.innerHTML = `
@@ -408,7 +411,7 @@ async function viewHome() {
       <p>Profiles keep each person's history apart, but they are not a lock: a profile without a password opens with one tap. Keep this on your home network, or reach it through a VPN.</p>
       <div class="actions" style="margin-top:.6rem"><button class="small" id="notice-ok">Got it</button></div></div>`}
     ${unsaved.map((w) => `<div class="panel" data-pending="${esc(w.id)}"><b>A workout hasn't been saved yet</b>
-      <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}. It is kept on this phone and isn't in your history yet.</p>
+      <p>${esc(w.playlist_name || "Workout")} on ${fmtDate(w.date)}: ${w.entries.length ? `${plural(w.entries.reduce((a, e) => a + e.sets_done, 0), "set")} across ${plural(w.entries.length, "exercise")}` : `${plural((w.skipped || []).length, "exercise")} skipped`}. It is kept on this phone and isn't in your history yet.</p>
       <div class="actions" style="margin-top:.6rem"><button class="primary small" data-save-pending>Save it now</button><button class="small quiet" data-drop-pending>Discard</button></div>
       <p class="error" data-pending-msg role="alert"></p></div>`).join("")}
     <p class="date-line">${fmtDate(h.today)}</p>
@@ -498,7 +501,6 @@ async function viewExercises() {
   const reload = async () => { [exercises, bp] = await Promise.all([api("GET", "/api/exercises"), api("GET", "/api/body_parts")]); };
   const numVal = (v) => (v === "" || v == null ? null : Number(v));
   const blank = { name: "", sets: 1, reps: null, reps_max: null, hold_seconds: null, duration_seconds: null, per_side: false, weight_lbs: null, notes: "", parts: [], shared: false };
-  const admin = profile.is_admin;
 
   const draw = (mode, draft, error) => {
     if (seq !== routeSeq) return; // the person has moved to another page
@@ -559,24 +561,7 @@ async function viewExercises() {
             ${x.can_edit ? `<div class="ex-pair"><button data-edit="${x.id}" aria-label="Edit ${esc(x.name)}">Edit</button>
               <button class="danger" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button></div>` : ""}</div></details>`).join("")}</div>`
         : '<p class="empty">No exercises yet. Add your first one.</p>'}
-      <div id="parts-manager"></div>
-      <div class="section-head"><h2>Profiles</h2></div>
-      <p class="muted" style="margin-top:-.4rem">You are using the profile <b>${esc(profile.name)}</b>. ${multi() ? "Each profile keeps its own history, weekly goal and personal exercises." : "Add a profile for someone else, or put a password on yours."}</p>
-      <a class="btn" href="#/profile">${admin ? "Profiles and passwords" : "Your profile and password"}</a>
-      ${admin ? `<div class="section-head"><h2>Backup and restore</h2></div>
-      <p class="muted" style="margin-top:-.4rem">The backup file holds everything: exercises, playlists, body parts, profiles and history. Keep a copy somewhere safe.</p>
-      <a class="btn" href="/api/export/backup.db" download>Download backup file</a>
-      <h3>Restore from a backup file</h3>
-      <p>Restoring replaces everything in the app with what's in the file. Your current data is saved first, so you can undo it under Earlier versions. Everyone is signed out afterwards.</p>
-      <div class="field"><label for="restore-file">Backup file (pt.db)</label>
-        <input id="restore-file" type="file" accept=".db,application/vnd.sqlite3,application/octet-stream"></div>
-      <button id="restore-btn">Restore from file</button>
-      <p id="restore-msg" role="status"></p>
-      <div id="restore-points"></div>` : ""}
-      <p class="muted" id="app-version" style="margin-top:2rem"></p>`;
-    drawParts();
-    if (admin) { bindRestore(); loadPoints(); }
-    api("GET", "/api/version").then((v) => { const el = document.getElementById("app-version"); if (el) el.textContent = `PT Tracker ${v.version}`; }, () => {});
+      <p class="muted" style="margin-top:2rem">Body parts, profiles, backups and the weekly goal are in <a href="#/settings">Settings</a>.</p>`;
 
     document.getElementById("new")?.addEventListener("click", () => { draw("new"); document.getElementById("f-name").focus(); });
     document.getElementById("cancel")?.addEventListener("click", () => draw(null));
@@ -679,95 +664,6 @@ async function viewExercises() {
     }));
   };
 
-  /* A restore also brings back the profiles and passwords as they were in the backup, so say so before it happens. */
-  const passwordNote = (sm) => `\n\nProfiles and passwords go back to what they were in the backup, and everyone is signed out.${
-    sm.password_profiles === 0 ? " This one has no passwords, so afterwards anyone who can open PT Tracker can sign in as an admin." : ""}`;
-  /* restore: pick a file, show what is in it, confirm, then replace everything */
-  const bindRestore = () => {
-    const msg = document.getElementById("restore-msg");
-    document.getElementById("restore-btn").onclick = async () => {
-      const file = document.getElementById("restore-file").files[0];
-      const say = (text, isError) => { msg.className = isError ? "error" : "muted"; msg.textContent = text; };
-      if (!file) return say("Choose a backup file first.", true);
-      const post = async (url) => {
-        const fd = new FormData(); fd.append("file", file);
-        const res = await fetch(url, { method: "POST", body: fd });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(body.error || "The restore didn't work. Try again.");
-        return body;
-      };
-      try {
-        say("Checking the file...");
-        const info = await post("/api/restore/inspect");
-        if (!confirm(`Restore this backup?\n\nIt contains ${info.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.${passwordNote(info.summary)}`)) return say("");
-        await post("/api/restore");
-        say("Restored. Reloading...");
-        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
-      } catch (err) { say(err.message, true); }
-    };
-  };
-
-  /* earlier versions: the copy saved just before each restore, so a restore can be undone from the phone */
-  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  const loadPoints = async () => {
-    const root = document.getElementById("restore-points");
-    let points = [];
-    try { points = (await api("GET", "/api/restore/points")).points; } catch (_) { return; } // it's an extra; the page works without it
-    if (seq !== routeSeq || !root.isConnected || !points.length) return;
-    root.innerHTML = `<h3>Earlier versions</h3>
-      <p class="muted">Every restore, and every deleted profile, first saves what was in the app. Go back to one of those copies if that wasn't what you wanted.</p>
-      <div class="rows">${points.map((p) => `<div class="item"><div class="body"><div class="title">Your data on ${esc(when(p.saved_at))}</div>
-        <div class="muted">${esc(p.text)}</div></div>
-        <div class="tools"><button class="small" data-point="${esc(p.name)}">Go back to this</button></div></div>`).join("")}</div>`;
-    root.querySelectorAll("[data-point]").forEach((b) => (b.onclick = async () => {
-      const p = points.find((x) => x.name === b.dataset.point), msg = document.getElementById("restore-msg");
-      if (!confirm(`Go back to your data from ${when(p.saved_at)}?\n\nIt contains ${p.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.${passwordNote(p.summary)}`)) return;
-      b.disabled = true;
-      try {
-        await api("POST", "/api/restore/point", { name: p.name });
-        msg.className = "muted"; msg.textContent = "Restored. Reloading...";
-        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
-      } catch (err) { b.disabled = false; msg.className = "error"; msg.textContent = explain(err); }
-    }));
-  };
-
-  /* body parts manager: add, rename, recolor, delete */
-  const drawParts = () => {
-    const root = document.getElementById("parts-manager");
-    const colorOptions = (sel) => bp.colors.map((c) => `<option value="${c}" ${c === sel ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("");
-    root.innerHTML = `
-      <div class="section-head"><h2>Body parts</h2></div>
-      <p class="muted" style="margin-top:-.4rem">Tag exercises with body parts. History uses these colors so you can see arm days, leg days and combos at a glance.</p>
-      <div id="parts-error" class="error" role="alert"></div>
-      ${admin ? "" : '<p class="hint" style="margin:0 0 .6rem">Anyone can add a body part. Only an admin can rename, recolor or delete them.</p>'}
-      <div class="rows">${bp.parts.map((p) => (admin ? `
-        <div class="part-row" data-id="${p.id}"><i class="swatch" style="background:${colorVar(p.color)}"></i>
-          <input value="${esc(p.name)}" aria-label="Body part name" data-name>
-          <select aria-label="Color for ${esc(p.name)}" data-color>${colorOptions(p.color)}</select>
-          <button class="small" data-save>Save</button>
-          <button class="small danger" data-remove aria-label="Delete ${esc(p.name)}">Delete</button></div>`
-        : `<div class="part-row"><i class="swatch" style="background:${colorVar(p.color)}"></i><span>${esc(p.name)}</span></div>`)).join("")}</div>
-      <div class="part-row"><i class="swatch" style="background:var(--line)"></i>
-        <input id="np-name" placeholder="New body part" aria-label="New body part name">
-        <select id="np-color" aria-label="Color for new body part">${colorOptions(bp.colors.find((c) => !bp.parts.some((p) => p.color === c)) || "blue")}</select>
-        <button class="small primary" id="np-add">Add</button></div>`;
-    const fail = (err) => { document.getElementById("parts-error").textContent = err.message; };
-    const refresh = async () => { await reload(); draw(null); };
-    root.querySelectorAll(".part-row[data-id]").forEach((row) => {
-      const id = row.dataset.id;
-      row.querySelector("[data-save]").onclick = () => api("PUT", `/api/body_parts/${id}`, { name: row.querySelector("[data-name]").value, color: row.querySelector("[data-color]").value }).then(refresh, fail);
-      row.querySelector("[data-remove]").onclick = () => {
-        const p = bp.parts.find((x) => x.id == id);
-        const msg = p.exercise_count ? `Remove "${p.name}" from ${plural(p.exercise_count, "exercise")} and delete it? Past history keeps it.` : `Delete "${p.name}"?`;
-        if (confirm(msg)) api("DELETE", `/api/body_parts/${id}`).then(refresh, fail);
-      };
-    });
-    document.getElementById("np-add").onclick = () => {
-      const name = document.getElementById("np-name").value.trim();
-      if (!name) return fail(new Error("Enter a name for the body part."));
-      api("POST", "/api/body_parts", { name, color: document.getElementById("np-color").value }).then(refresh, fail);
-    };
-  };
   draw(null);
 }
 
@@ -916,6 +812,7 @@ async function viewHistory(selected) {
       <div class="stat"><b>${h.total_days}</b><span>${h.total_days === 1 ? "day" : "days"} trained</span></div>
       <div class="stat"><b>${h.total_sets}</b><span>${h.total_sets === 1 ? "set" : "sets"} done</span></div>
     </div>
+    <div class="cal no-print" id="cal"></div>
     <div class="no-print">
     <h3>Last 4 weeks</h3>
     ${sm.trained_days ? `<div class="mix">
@@ -924,17 +821,78 @@ async function viewHistory(selected) {
       : '<p class="empty" style="padding:.6rem 0">No workouts in the last 4 weeks yet.</p>'}</div>
     <div class="section-head"><h2>Week by week</h2></div>
     ${dayKeys.length ? `<div class="weeks">${weeks.map(weekBlock).join("")}</div>
-      ${truncated ? '<p class="muted no-print">Older weeks are in the CSV download.</p>' : ""}` : '<p class="empty">Nothing logged yet. Finish an exercise and it will show up here.</p>'}
+      ${truncated ? '<p class="muted no-print">Older weeks are in the CSV download under Settings.</p>' : ""}` : '<p class="empty">Nothing logged yet. Finish an exercise and it will show up here.</p>'}
     <div id="day-detail" class="no-print"></div>
     <div class="actions no-print history-actions">
-      <button class="solid" id="print">Print for your next visit</button>
-      <a class="btn" href="/api/export/history.csv" download>Download history (CSV)</a></div>`;
+      <button class="solid" id="print">Print for your next visit</button></div>
+    <div id="print-help" class="no-print"></div>`;
+  /* A month at a glance: Sunday to Saturday, and a solid circle on every day something was logged. */
+  const ym = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
+  const firstYM = dayKeys.length ? dayKeys[0].slice(0, 7) : h.today.slice(0, 7), lastYM = h.today.slice(0, 7);
+  let calYM = (selected || h.today).slice(0, 7);
+  calYM = calYM > lastYM ? lastYM : calYM < firstYM ? firstYM : calYM;
+  const drawCal = () => {
+    const [y, m] = calYM.split("-").map(Number);
+    const first = new Date(y, m - 1, 1), dim = new Date(y, m, 0).getDate();
+    const cells = Array.from({ length: first.getDay() }, () => "<td></td>");
+    let trained = 0;
+    for (let d = 1; d <= dim; d++) {
+      const k = `${calYM}-${String(d).padStart(2, "0")}`, on = !!h.days[k];
+      if (on) trained++;
+      cells.push(`<td><span class="cal-day${on ? " on" : ""}${k === h.today ? " today" : ""}${k > h.today && !on ? " future" : ""}">${d}${on || k === h.today ? `<span class="sr">${on ? ", worked out" : ""}${k === h.today ? ", today" : ""}</span>` : ""}</span></td>`);
+    }
+    while (cells.length % 7) cells.push("<td></td>");
+    const rows = Array.from({ length: cells.length / 7 }, (_, r) => `<tr>${cells.slice(r * 7, r * 7 + 7).join("")}</tr>`).join("");
+    const names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], heads = ["Su", "M", "Tu", "W", "Th", "F", "Sa"];
+    $("cal").innerHTML = `<div class="cal-head">
+        <button class="cal-nav" data-cal="-1" aria-label="Previous month" ${calYM <= firstYM ? "disabled" : ""}>&lsaquo;</button>
+        <h2 id="cal-title" aria-live="polite">${esc(first.toLocaleDateString(undefined, { month: "long", year: "numeric" }))}</h2>
+        <button class="cal-nav" data-cal="1" aria-label="Next month" ${calYM >= lastYM ? "disabled" : ""}>&rsaquo;</button></div>
+      <p class="muted cal-sum">${trained ? `${plural(trained, "day")} trained` : "No workouts this month"}</p>
+      <table class="cal-grid" aria-labelledby="cal-title"><thead><tr>${heads.map((t, i) => `<th scope="col" abbr="${names[i]}">${t}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+    $("cal").querySelectorAll("[data-cal]").forEach((b) => (b.onclick = () => {
+      const n = new Date(y, m - 1 + Number(b.dataset.cal), 1);
+      calYM = ym(n.getFullYear(), n.getMonth() + 1);
+      drawCal();
+      $("cal").querySelector(`[data-cal="${b.dataset.cal}"]:not(:disabled)`)?.focus(); // keep your place so you can keep paging
+    }));
+  };
+  const $ = (id) => document.getElementById(id);
+  drawCal();
+
   /* Printing shows the last four weeks. Details that are closed print as nothing, so open those weeks first. */
   const openForPrint = () => $view.querySelectorAll("details.wk:not(.later)").forEach((d) => { d.open = true; });
   if (cleanup) cleanup(); // a redraw of this page (after Remove) must not leave the old listener behind
   window.addEventListener("beforeprint", openForPrint);
   cleanup = () => window.removeEventListener("beforeprint", openForPrint);
-  document.getElementById("print").onclick = () => { openForPrint(); window.print(); };
+  /* iPhone home-screen apps can't always print (on some iOS versions window.print() does nothing and no print event fires),
+     so when that happens, say so and point to Safari, where it works. */
+  const standalone = () => navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+  document.getElementById("print").onclick = () => {
+    openForPrint();
+    if (!standalone()) { window.print(); return; }
+    let started = false;
+    const saw = () => { started = true; };
+    window.addEventListener("beforeprint", saw);
+    window.print();
+    setTimeout(() => {
+      window.removeEventListener("beforeprint", saw);
+      const box = document.getElementById("print-help");
+      if (started || !box) return;
+      const url = `${location.origin}/#/history`;
+      box.innerHTML = `<div class="panel" role="status"><b>Printing doesn't work from the home-screen app</b>
+        <p>Open PT Tracker in Safari instead, go to History and tap Print for your next visit. Here is the address to open:</p>
+        <div class="inline-add"><input id="print-url" readonly value="${esc(url)}" aria-label="Address to open in Safari"><button class="small" id="print-copy">Copy</button></div>
+        <p class="hint">Or take a screenshot of the weeks on this page.</p></div>`;
+      document.getElementById("print-copy").onclick = () => {
+        const input = document.getElementById("print-url");
+        input.focus(); input.select(); input.setSelectionRange(0, url.length);
+        let ok = false; try { ok = document.execCommand("copy"); } catch (_) { /* not allowed */ }
+        toast(ok ? "Address copied." : "Press and hold the address, then tap Copy.");
+      };
+      box.scrollIntoView({ block: "nearest" });
+    }, 900);
+  };
 
   const showDay = (k) => {
     const root = document.getElementById("day-detail");
@@ -957,14 +915,15 @@ async function viewHistory(selected) {
   }));
 }
 
-/* ---------------- profile: your name and password, and (for an admin) everyone else ---------------- */
-async function viewProfile() {
+/* ---------------- settings: your profile, weekly goal, everyone else (admin), body parts, export and import, about ---------------- */
+async function viewSettings() {
   const seq = routeSeq;
-  const [me, people] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/profiles")]);
+  let [me, people, bp] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/profiles"), api("GET", "/api/body_parts")]);
   if (seq !== routeSeq) return;
   if (!me.profile) { profile = null; showPicker(); return; } // signed out elsewhere (a password change on another device)
   profile = me.profile; profileCount = me.profile_count; drawWho();
-  const reopen = () => { if (seq === routeSeq) viewProfile(); };
+  const admin = profile.is_admin;
+  const reopen = () => { if (seq === routeSeq) viewSettings(); };
   /* Run a change, tell the person how it went, and redraw the page with the new state. */
   const act = async (request, done) => {
     try { await request; toast(done); reopen(); } catch (err) { if (!err.needsLogin) toast(explain(err)); }
@@ -988,10 +947,10 @@ async function viewProfile() {
         <div class="field"><label for="pw-again">Type it again</label><input id="pw-again" type="password" autocomplete="new-password"></div>
         <div class="actions" style="margin-top:0"><button class="primary" type="submit">Add password</button></div></form>`;
 
-  const openAdmin = profile.is_admin && !profile.has_password && multi()
+  const openAdmin = admin && !profile.has_password && multi()
     ? `<div class="panel" role="note"><b>Your profile has no password</b>
         <p>As an admin you can download everyone's history and reset anyone's password, so anyone who taps your name can too. Add a password below to keep that to yourself.</p></div>` : "";
-  const adminPanel = !profile.is_admin ? "" : `
+  const adminPanel = !admin ? "" : `
       <div class="section-head"><h2>Everyone</h2></div>
       <p class="muted" style="margin-top:-.4rem">Admins can add and remove profiles, back up and restore, rename or delete body parts, and change exercises and playlists that other people shared.</p>
       ${others.length ? `<div class="rows">${others.map((p) => `
@@ -1012,8 +971,25 @@ async function viewProfile() {
         <label class="check-line"><input type="checkbox" id="ap-admin"> Make this person an admin</label>
         <div class="actions" style="margin-top:0"><button class="primary" type="submit">Add profile</button></div></form>`;
 
+  const exportPanel = `
+      <div class="section-head"><h2>Export and import</h2></div>
+      <p class="muted" style="margin-top:-.4rem">Your own history as a file for a spreadsheet.</p>
+      <a class="btn" href="/api/export/history.csv" download>Download history (CSV)</a>
+      ${admin ? `<h3>Backup</h3>
+      <p class="muted" style="margin-top:0">The backup file holds everything: exercises, playlists, body parts, profiles and history. Keep a copy somewhere safe.</p>
+      <a class="btn" href="/api/export/backup.db" download>Download backup file</a>
+      <h3>Restore from a backup file</h3>
+      <p>Restoring replaces everything in the app with what's in the file. Your current data is saved first, so you can undo it under Earlier versions. Everyone is signed out afterwards.</p>
+      <div class="field"><label for="restore-file">Backup file (pt.db)</label>
+        <input id="restore-file" type="file" accept=".db,application/vnd.sqlite3,application/octet-stream"></div>
+      <button id="restore-btn">Restore from file</button>
+      <p id="restore-msg" role="status"></p>
+      <div id="restore-points"></div>` : '<p class="hint">Only an admin can download a backup or restore one.</p>'}`;
+
   $view.innerHTML = `
-    <div class="who-line">${avatar(profile, "lg")}<div><h1>${esc(profile.name)}</h1><div class="muted">${esc(kind(profile))}</div></div></div>
+    <h1>Settings</h1>
+    <div class="section-head"><h2>Your profile</h2></div>
+    <div class="who-line">${avatar(profile, "lg")}<div><div class="who-title">${esc(profile.name)}</div><div class="muted">${esc(kind(profile))}</div></div></div>
     <form class="panel" id="rename" style="margin-top:1.4rem" novalidate>
       <div class="field"><label for="pf-name">Name</label><input id="pf-name" value="${esc(profile.name)}" maxlength="40" autocomplete="off"></div>
       <div class="actions" style="margin-top:0"><button class="primary" type="submit">Save name</button></div></form>
@@ -1021,8 +997,18 @@ async function viewProfile() {
     ${passwordPanel}
     ${multi() ? '<div class="actions" style="margin-top:0"><button id="switch">Switch profile</button><button class="quiet" id="signout">Sign out</button></div>'
       : profile.has_password ? '<div class="actions" style="margin-top:0"><button class="quiet" id="signout">Sign out</button></div>' : ""}
+    <div class="section-head"><h2>Weekly goal</h2></div>
+    <form class="panel" id="goal-form" novalidate>
+      <div class="field"><label for="goal-n">Days a week you want to train (1 to 7)</label>
+        <input id="goal-n" class="goal-input" type="number" inputmode="numeric" min="1" max="7" value="${esc(profile.weekly_goal)}"></div>
+      <div class="actions" style="margin-top:0"><button class="primary" type="submit">Save goal</button></div></form>
     ${adminPanel}
-    <p style="margin-top:1.4rem"><a class="back-link" href="#/exercises">Back to Exercises</a></p>`;
+    <div id="parts-manager"></div>
+    ${exportPanel}
+    <div class="section-head"><h2>About</h2></div>
+    <p class="muted" id="app-version" style="margin-top:0"></p>
+    <p class="muted">PT Tracker only keeps track of your exercises. It is not medical advice. Check with your doctor or physical therapist before starting any exercise program, and stop if something hurts.</p>`;
+  api("GET", "/api/version").then((v) => { const el = document.getElementById("app-version"); if (el) el.textContent = `PT Tracker ${v.version}`; }, () => {});
 
   const $ = (id) => document.getElementById(id);
   const put = (id, body) => api("PUT", `/api/profiles/${id}`, body);
@@ -1047,6 +1033,14 @@ async function viewProfile() {
   }
   if ($("switch")) $("switch").onclick = () => showPicker();
   if ($("signout")) $("signout").onclick = () => signOut();
+
+  $("goal-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const raw = $("goal-n").value.trim(), n = Number(raw);
+    if (!raw || !Number.isInteger(n) || n < 1 || n > 7) return toast("Enter a whole number from 1 to 7.");
+    try { await api("PUT", "/api/settings", { weekly_goal: n }); profile.weekly_goal = n; toast("Goal saved."); }
+    catch (err) { if (!err.needsLogin) toast(explain(err)); }
+  };
 
   $view.querySelectorAll("details.person").forEach((row) => {
     const id = row.dataset.id, who = others.find((p) => p.id == id);
@@ -1076,6 +1070,99 @@ async function viewProfile() {
       go.disabled = false;
     };
   }
+
+  /* A restore also brings back the profiles and passwords as they were in the backup, so say so before it happens. */
+  const passwordNote = (sm) => `\n\nProfiles and passwords go back to what they were in the backup, and everyone is signed out.${
+    sm.password_profiles === 0 ? " This one has no passwords, so afterwards anyone who can open PT Tracker can sign in as an admin." : ""}`;
+  /* restore: pick a file, show what is in it, confirm, then replace everything */
+  const bindRestore = () => {
+    const msg = document.getElementById("restore-msg");
+    document.getElementById("restore-btn").onclick = async () => {
+      const file = document.getElementById("restore-file").files[0];
+      const say = (text, isError) => { msg.className = isError ? "error" : "muted"; msg.textContent = text; };
+      if (!file) return say("Choose a backup file first.", true);
+      const post = async (url) => {
+        const fd = new FormData(); fd.append("file", file);
+        const res = await fetch(url, { method: "POST", body: fd });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error || "The restore didn't work. Try again.");
+        return body;
+      };
+      try {
+        say("Checking the file...");
+        const info = await post("/api/restore/inspect");
+        if (!confirm(`Restore this backup?\n\nIt contains ${info.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.${passwordNote(info.summary)}`)) return say("");
+        await post("/api/restore");
+        say("Restored. Reloading...");
+        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
+      } catch (err) { say(err.message, true); }
+    };
+  };
+
+  /* earlier versions: the copy saved just before each restore, so a restore can be undone from the phone */
+  const when = (t) => new Date(t * 1000).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const loadPoints = async () => {
+    const root = document.getElementById("restore-points");
+    let points = [];
+    try { points = (await api("GET", "/api/restore/points")).points; } catch (_) { return; } // it's an extra; the page works without it
+    if (seq !== routeSeq || !root.isConnected || !points.length) return;
+    root.innerHTML = `<h3>Earlier versions</h3>
+      <p class="muted">Every restore, and every deleted profile, first saves what was in the app. Go back to one of those copies if that wasn't what you wanted.</p>
+      <div class="rows">${points.map((p) => `<div class="item"><div class="body"><div class="title">Your data on ${esc(when(p.saved_at))}</div>
+        <div class="muted">${esc(p.text)}</div></div>
+        <div class="tools"><button class="small" data-point="${esc(p.name)}">Go back to this</button></div></div>`).join("")}</div>`;
+    root.querySelectorAll("[data-point]").forEach((b) => (b.onclick = async () => {
+      const p = points.find((x) => x.name === b.dataset.point), msg = document.getElementById("restore-msg");
+      if (!confirm(`Go back to your data from ${when(p.saved_at)}?\n\nIt contains ${p.text}.\n\nThis replaces everything currently in the app. A copy of your current data is saved first.${passwordNote(p.summary)}`)) return;
+      b.disabled = true;
+      try {
+        await api("POST", "/api/restore/point", { name: p.name });
+        msg.className = "muted"; msg.textContent = "Restored. Reloading...";
+        setTimeout(() => { location.hash = "#/home"; location.reload(); }, 800);
+      } catch (err) { b.disabled = false; msg.className = "error"; msg.textContent = explain(err); }
+    }));
+  };
+
+  /* body parts manager: add, rename, recolor, delete */
+  const drawParts = () => {
+    const root = document.getElementById("parts-manager");
+    const colorOptions = (sel) => bp.colors.map((c) => `<option value="${c}" ${c === sel ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("");
+    root.innerHTML = `
+      <div class="section-head"><h2>Body parts</h2></div>
+      <p class="muted" style="margin-top:-.4rem">Tag exercises with body parts. History uses these colors so you can see arm days, leg days and combos at a glance.</p>
+      <div id="parts-error" class="error" role="alert"></div>
+      ${admin ? "" : '<p class="hint" style="margin:0 0 .6rem">Anyone can add a body part. Only an admin can rename, recolor or delete them.</p>'}
+      <div class="rows">${bp.parts.map((p) => (admin ? `
+        <div class="part-row" data-id="${p.id}"><i class="swatch" style="background:${colorVar(p.color)}"></i>
+          <input value="${esc(p.name)}" aria-label="Body part name" data-name>
+          <select aria-label="Color for ${esc(p.name)}" data-color>${colorOptions(p.color)}</select>
+          <button class="small" data-save>Save</button>
+          <button class="small danger" data-remove aria-label="Delete ${esc(p.name)}">Delete</button></div>`
+        : `<div class="part-row"><i class="swatch" style="background:${colorVar(p.color)}"></i><span>${esc(p.name)}</span></div>`)).join("")}</div>
+      <div class="part-row"><i class="swatch" style="background:var(--line)"></i>
+        <input id="np-name" placeholder="New body part" aria-label="New body part name">
+        <select id="np-color" aria-label="Color for new body part">${colorOptions(bp.colors.find((c) => !bp.parts.some((p) => p.color === c)) || "blue")}</select>
+        <button class="small primary" id="np-add">Add</button></div>`;
+    const fail = (err) => { document.getElementById("parts-error").textContent = err.message; };
+    const refresh = async () => { bp = await api("GET", "/api/body_parts"); if (seq === routeSeq) drawParts(); };
+    root.querySelectorAll(".part-row[data-id]").forEach((row) => {
+      const id = row.dataset.id;
+      row.querySelector("[data-save]").onclick = () => api("PUT", `/api/body_parts/${id}`, { name: row.querySelector("[data-name]").value, color: row.querySelector("[data-color]").value }).then(refresh, fail);
+      row.querySelector("[data-remove]").onclick = () => {
+        const p = bp.parts.find((x) => x.id == id);
+        const msg = p.exercise_count ? `Remove "${p.name}" from ${plural(p.exercise_count, "exercise")} and delete it? Past history keeps it.` : `Delete "${p.name}"?`;
+        if (confirm(msg)) api("DELETE", `/api/body_parts/${id}`).then(refresh, fail);
+      };
+    });
+    document.getElementById("np-add").onclick = () => {
+      const name = document.getElementById("np-name").value.trim();
+      if (!name) return fail(new Error("Enter a name for the body part."));
+      api("POST", "/api/body_parts", { name, color: document.getElementById("np-color").value }).then(refresh, fail);
+    };
+  };
+
+  if (admin) { bindRestore(); loadPoints(); }
+  drawParts();
 }
 
 /* ---------------- workout runner ----------------
@@ -1088,6 +1175,9 @@ const paperOf = (p) => PAPERS[p.id % PAPERS.length];
 /* Ticks drawn in pen: three slightly different strokes, so a row of them doesn't look stamped. */
 const TICK_PATHS = ["M4 17c4 2 6 6 8 10C15 17 21 9 29 3", "M5 15c3 3 6 7 7 12C16 16 22 8 30 5", "M3 16c5 1 7 6 9 10C14 18 19 10 27 2"];
 const tickSvg = (i) => `<svg class="tick" viewBox="0 0 32 32" aria-hidden="true"><path d="${TICK_PATHS[i % TICK_PATHS.length]}"/></svg>`;
+/* An exercise you skipped gets a pen X in its box, not a tick. */
+const X_PATHS = ["M6 6C12 11 20 21 26 26M26 5C20 12 12 20 6 27", "M5 7C11 11 19 20 27 25M27 6C21 11 13 21 5 26", "M6 5C12 12 20 20 26 27M26 6C19 11 13 20 6 26"];
+const xSvg = (i) => `<svg class="tick cross" viewBox="0 0 32 32" aria-hidden="true"><path d="${X_PATHS[i % X_PATHS.length]}"/></svg>`;
 function buildSteps(items) {
   const steps = [];
   items.forEach((ex, exIdx) => {
@@ -1111,7 +1201,7 @@ async function viewRun(id) {
   const R = (runner = {
     p, steps: buildSteps(p.items), i: 0, endAt: 0, remMs: 0, paused: false, started: false,
     runsDone: p.items.map(() => 0), lastBeep: null, rep: 1, timer: null, finished: false, finishing: false,
-    workoutId: uuid(), date: ymd(new Date()),
+    workoutId: uuid(), date: ymd(new Date()), skipped: new Set(),
   });
   document.body.classList.add("running");
   document.body.dataset.paper = paperOf(p);
@@ -1126,6 +1216,7 @@ async function viewRun(id) {
     entries: p.items
       .map((e, i) => ({ exercise_id: e.id, sets_done: Math.ceil(R.runsDone[i] / sidesOf(e).length) }))
       .filter((e) => e.sets_done > 0),
+    skipped: [...R.skipped].map((i) => p.items[i].id), // Today draws an X in these boxes
   });
   const persist = () => { const w = workoutRecord(); if (w.entries.length) upsertPending(w); };
   // The tab bar stays hidden while saving: the second tap of a double tap on "Skip exercise" lands where a tab would be.
@@ -1155,7 +1246,7 @@ async function viewRun(id) {
     const w = workoutRecord();
     let skipped = 0;
     try {
-      if (w.entries.length) { upsertPending(w); skipped = (await postWorkout(w)).skipped || 0; }
+      if (w.entries.length || w.skipped.length) { upsertPending(w); skipped = (await postWorkout(w)).skipped || 0; }
       removePending(w.id);
     } catch (err) { if (runner === R && !err.needsLogin) showSaveError(early, err.info && err.info.wrong_profile ? err.message : ""); return; }
     let h = null;
@@ -1186,6 +1277,7 @@ async function viewRun(id) {
   };
   const skipExercise = () => {
     const here = cur().exIdx;
+    R.skipped.add(here); // its box gets an X, not a tick
     const j = R.steps.findIndex((s, idx) => idx > R.i && s.kind === "next" && s.exIdx > here);
     j === -1 ? finish(false) : go(j);
   };
@@ -1218,8 +1310,8 @@ async function viewRun(id) {
   const segments = () => {
     const now = cur().exIdx, n = p.items.length;
     const label = `<span>Exercise ${now + 1} of ${n}</span>`;
-    if (n > 8) return `<div class="prog">${label}<div class="segs" aria-hidden="true">${p.items.map((_, i) => `<span class="seg ${i < now ? "done" : i === now ? "now" : ""}"></span>`).join("")}</div></div>`;
-    return `<div class="prog">${label}<ol class="ticks" aria-hidden="true">${p.items.map((_, i) => `<li class="box${i === now ? " on" : ""}">${i < now ? tickSvg(i) : ""}</li>`).join("")}</ol></div>`;
+    if (n > 8) return `<div class="prog">${label}<div class="segs" aria-hidden="true">${p.items.map((_, i) => `<span class="seg ${R.skipped.has(i) ? "skipped" : i < now ? "done" : i === now ? "now" : ""}"></span>`).join("")}</div></div>`;
+    return `<div class="prog">${label}<ol class="ticks" aria-hidden="true">${p.items.map((_, i) => `<li class="box${i === now ? " on" : ""}">${i < now ? (R.skipped.has(i) ? xSvg(i) : tickSvg(i)) : ""}</li>`).join("")}</ol></div>`;
   };
   /* Sets as boxes, ticked as you finish them. The screen-reader label says where you are in words. */
   const setsRow = (s) => {

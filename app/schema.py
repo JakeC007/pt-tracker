@@ -5,7 +5,8 @@ import time
 # Bump when the layout changes in a way old backups need migrating for, and teach migrate() the step.
 #   1: exercises, playlists, history, settings (one person, no profiles)
 #   2: profiles, sessions, login_failures; exercises and playlists can be shared or personal; history belongs to a profile
-SCHEMA_VERSION = 2
+#   3: skips (exercises skipped in the workout screen, so Today can show an X)
+SCHEMA_VERSION = 3
 
 # The only body-part colours the app will draw. Anything else (e.g. from a hand-edited backup) is rejected.
 COLORS = ["blue", "red", "yellow", "green", "black", "orange", "purple", "teal", "pink"]
@@ -88,6 +89,14 @@ CREATE TABLE IF NOT EXISTS history (
     profile_id INTEGER REFERENCES profiles(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_history_date ON history(log_date);
+-- An exercise skipped in the workout screen, so Today can draw an X in its box. Not history: it doesn't count as a workout day,
+-- and it is removed when that exercise is logged on that day. Old rows are cleared as new ones are added.
+CREATE TABLE IF NOT EXISTS skips (
+    profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    log_date TEXT NOT NULL,
+    exercise_id INTEGER NOT NULL,
+    PRIMARY KEY (profile_id, log_date, exercise_id)
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- One row per workout the phone has saved. A retry or double tap re-sends the same id and is ignored.
 CREATE TABLE IF NOT EXISTS saved_workouts (

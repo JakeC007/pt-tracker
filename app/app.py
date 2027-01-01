@@ -13,7 +13,7 @@ import exports
 import restore
 from schema import COLORS, migrate
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("PT_DB", os.path.join(BASE, "data", "pt.db"))
 # Starter data, loaded once on the first start. PT_SEED_DIR points at a different folder (the tests use their own).
@@ -700,7 +700,19 @@ def create_logs():
                VALUES (?,?,?,?,?,?,?,?)""",
             (date, ex["id"], ex["name"], sets_done, json.dumps(snapshot), data.get("playlist_name"), now, me()["id"]),
         )
+        db().execute("DELETE FROM skips WHERE profile_id = ? AND log_date = ? AND exercise_id = ?", (me()["id"], date, ex["id"]))
         count += 1
+    # Exercises skipped in the workout screen: Today draws an X in their box. Not when something was logged for them that day.
+    raw_skips = data.get("skipped")
+    for raw in (raw_skips[:200] if isinstance(raw_skips, list) else []):
+        xid = num(raw)
+        if xid is None or not db().execute(f"SELECT 1 FROM exercises e WHERE id = ? AND {visible('e')}", (xid, me()["id"])).fetchone():
+            continue
+        db().execute("""INSERT OR IGNORE INTO skips (profile_id, log_date, exercise_id)
+                        SELECT ?, ?, ? WHERE NOT EXISTS
+                        (SELECT 1 FROM history WHERE profile_id = ? AND log_date = ? AND exercise_id = ?)""",
+                     (me()["id"], date, xid, me()["id"], date, xid))
+    db().execute("DELETE FROM skips WHERE log_date < ?", ((dt.date.today() - dt.timedelta(days=60)).isoformat(),))
     db().commit()
     return jsonify(logged=count, skipped=skipped), 201
 
@@ -797,6 +809,10 @@ def history():
         ),
     }
 
+    skips = {}
+    for r in db().execute("SELECT log_date, exercise_id FROM skips WHERE profile_id = ? ORDER BY log_date, exercise_id", (me()["id"],)):
+        skips.setdefault(r["log_date"], []).append(r["exercise_id"])
+
     return jsonify(
         today=today.isoformat(),
         streak=streak,
@@ -808,6 +824,7 @@ def history():
         total_sets=sum(v["sets"] for v in out_days.values()),
         done_today=today in active,
         days=out_days,
+        skips=skips,
         summary=summary,
     )
 

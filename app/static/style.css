@@ -56,13 +56,13 @@ a { color: var(--pen); text-underline-offset: 3px; }
 
 /* ---------- navigation: section tabs on the desk; the one you are on is the sheet itself ---------- */
 #nav {
-  position: fixed; inset: auto 0 0 0; z-index: 10; display: flex; gap: .4rem; background: var(--desk); border-top: 2.5px solid var(--ink);
-  padding: 0 max(.6rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(.6rem, env(safe-area-inset-left));
+  position: fixed; inset: auto 0 0 0; z-index: 10; display: flex; gap: .2rem; background: var(--desk); border-top: 2.5px solid var(--ink);
+  padding: 0 max(.3rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(.3rem, env(safe-area-inset-left));
 }
 body.running #nav, body.saving #nav, body.picking #nav { display: none; }
 #nav a {
   flex: 1; min-width: 0; display: grid; place-items: center; height: 3.9rem; padding: 0 .1rem; color: var(--ink); text-decoration: none;
-  font-weight: 700; font-size: clamp(.78rem, 3.9vw, .95rem); overflow-wrap: break-word; text-align: center; line-height: 1.1;
+  font-weight: 700; font-size: clamp(.7rem, 3.5vw, .95rem); overflow-wrap: break-word; text-align: center; line-height: 1.1;
 }
 #nav a.active { background: var(--sheet); border: 2.5px solid var(--ink); border-top: 0; border-radius: 0 0 8px 8px; height: 3.65rem; margin-top: -2.5px; }
 
@@ -140,10 +140,11 @@ a.dot.done:hover { background: none; }
 .cells input:focus-visible ~ .done { outline: 3px solid var(--focus); outline-offset: 3px; }
 .cells .done { display: flex; align-items: center; justify-content: space-between; gap: .4rem; margin-top: auto; min-height: 2.9rem; font-weight: 700; }
 .cells .done .tick { visibility: hidden; }
-.cells input:checked ~ .done .tick { visibility: visible; }
+.cells input:checked ~ .done .tick, .cells .skipped .done .tick { visibility: visible; }
 .cells input:disabled ~ .done { opacity: .5; }
 .box { flex: none; width: 2.1rem; height: 2.1rem; border: 2.5px solid var(--ink); border-radius: 2px; display: grid; place-items: center; }
 .box .tick { width: 1.8rem; height: 1.8rem; }
+.tick.cross { stroke-width: 4; }
 .sheet-empty { border: 2.5px solid var(--ink); padding: 1rem; margin: 1.6rem 0 0; }
 
 /* the other playlists, each on its own paper, full width */
@@ -173,6 +174,20 @@ button.solid { background: var(--ink); border-color: var(--ink); color: var(--sh
 @media (hover: hover) { button.solid:hover:not(:disabled) { background: var(--ink); color: var(--sheet); opacity: .8; } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .print-only { display: none; }
+
+/* a month at a glance: Sunday to Saturday, a solid circle on the days something was logged */
+.cal { margin: 1.4rem 0 .2rem; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.cal-head h2 { margin: 0; flex: 1; text-align: center; font-size: 1.4rem; }
+.cal-nav { flex: none; width: 3rem; padding: 0; font-size: 1.6rem; line-height: 1; }
+.cal-sum { text-align: center; margin: .2rem 0 .5rem; }
+table.cal-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.cal-grid th { font-weight: 700; font-size: .85rem; color: var(--muted); padding: .2rem 0 .3rem; text-align: center; }
+.cal-grid td { padding: .12rem 0; text-align: center; }
+.cal-day { display: inline-grid; place-items: center; width: min(2.5rem, 100%); aspect-ratio: 1; border-radius: 50%; border: 2.5px solid transparent; font-size: .98rem; line-height: 1; }
+.cal-day.on { background: var(--pen); border-color: var(--pen); color: var(--sheet); font-weight: 700; }
+.cal-day.today { border-color: var(--ink); }
+.cal-day.future { color: var(--muted); }
 
 /* one sheet per week: exercises down the side, days across, a pen tick where you did it */
 .weeks { border-top: 2.5px solid var(--ink); }
@@ -233,6 +248,7 @@ body.phase-paused .runner .clock { opacity: .4; } /* paused: the number fades an
 .runner .segs { flex: 1; display: flex; gap: 3px; margin: 0; }
 .runner .seg { flex: 1; height: 8px; border-radius: 99px; background: currentColor; opacity: .22; }
 .runner .seg.done { opacity: 1; }
+.runner .seg.skipped { opacity: 1; background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 6px); } /* hatched: skipped */
 .runner .seg.now { opacity: .6; }
 .runner .side { align-self: flex-start; margin: .75rem 0 0; font: 700 1.6rem/1 var(--slab); padding: .5rem .75rem; border: 3px solid currentColor; border-radius: 2px; }
 .runner .repline { margin: .7rem 0 0; font: 700 1.35rem/1 var(--slab); }
@@ -412,9 +428,9 @@ body.running #toast { bottom: calc(1rem + env(safe-area-inset-bottom)); }
 #who .link-btn { flex: none; white-space: nowrap; }
 .who-name:hover .hand { border-bottom-color: var(--pen); }
 .who-line { display: flex; align-items: center; gap: 1rem; }
-.who-line h1 { font-size: clamp(2rem, 9vw, 2.8rem); }
+.who-title { font: 700 clamp(1.6rem, 7vw, 2.2rem)/1.1 var(--display); overflow-wrap: anywhere; }
 .who-line > div { min-width: 0; }
-.who-line h1 { overflow-wrap: anywhere; }
+.goal-input { max-width: 8rem; }
 .back-link { display: inline-block; padding: .8rem 0; }
 #view p, #view b { overflow-wrap: break-word; } /* a long name with no spaces wraps instead of widening the page */
 .scope { margin-top: .2rem; font-size: .88rem; color: var(--muted); }

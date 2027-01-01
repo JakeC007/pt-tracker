@@ -123,8 +123,8 @@ try:
         ctx2.add_init_script("window.PT_TAP_GUARD_MS = 0")  # the runner ignores a second tap within 350 ms; tests tap fast
         page2 = ctx2.new_page(); page = page2
         page.on("pageerror", lambda e: errors.append(str(e))); page.on("dialog", on_dialog)
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("[data-edit]", state="attached")
-        page.locator("details.ex summary").first.click()   # Log, Edit and Delete are inside the row, so open one
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#np-add")   # the small buttons (body parts, profiles) are on Settings
+        page.locator("details.person summary").first.click() if page.locator("details.person").count() else None
         small = page.evaluate("[...document.querySelectorAll('button.small, .btn.small')].map(b => Math.round(b.getBoundingClientRect().height))")
         check(small and min(small) >= 44, f"small buttons are at least 44px tall (smallest {min(small)}px of {len(small)})")
         page.goto(f"{BASE}/#/home"); page.wait_for_selector("#goal")
@@ -185,7 +185,7 @@ try:
         check(r.ok, "restored state A through the API (so a restore point holding state B exists)")
         names = lambda: [e["name"] for e in call("GET", "/api/exercises")]
         check("State A" in names() and "State B" not in names(), "state B is gone")
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#restore-points .item")
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#restore-points .item")
         check("Earlier versions" in page.inner_text("#restore-points") and "Go back to this" in page.inner_text("#restore-points"), "the Earlier versions list appears")
         dialogs.clear()
         page.get_by_role("button", name="Go back to this").first.click()
@@ -193,7 +193,7 @@ try:
         asked = [m for t, m in dialogs if t == "confirm"]
         check(asked and "replaces everything" in asked[0] and "exercises" in asked[0], f"it asks first and says what it holds: {asked[0][:70]!r}")
         check("State B" in names(), "going back to the earlier version brought state B back")
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#restore-points .item")
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#restore-points .item")
         check(page.locator("#restore-points .item").count() >= 2, "going back saved the data it replaced, so it can be undone too")
         # a point that vanished between loading the page and tapping
         for f in os.listdir(os.path.join(tmp, "restore-points")):

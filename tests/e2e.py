@@ -153,6 +153,7 @@ try:
         core = [q for q in call("GET", "/api/body_parts")["parts"] if q["name"] == "Core"][0]
         check(mine["parts"] == [core["id"]] and mine["sets"] == 3 and mine["reps"] == 10, "saved exercise has sets, reps and the Core tag")
         # duplicate name error
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#np-name")   # body parts are managed under Settings
         page.fill("#np-name", "arms"); page.click("#np-add")
         page.wait_for_function("document.getElementById('parts-error').textContent.length > 0")
         check("already exists" in page.inner_text("#parts-error"), "duplicate body part name is rejected clearly")
@@ -160,7 +161,7 @@ try:
         # backup and restore through the UI
         dialogs = []
         page.on("dialog", lambda dlg: (dialogs.append(dlg.message), dlg.accept()))
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#restore-btn")
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#restore-btn")
         page.click("#restore-btn")
         check("Choose a backup file first" in page.inner_text("#restore-msg"), "restore with no file chosen explains what to do")
         check(page.locator("text=Download exercises CSV").count() == 0, "exercises CSV button is gone")
@@ -180,7 +181,7 @@ try:
         today_sets = call("GET", f"/api/history?today={today.isoformat()}")["days"][today.isoformat()]["sets"]
         check(today_sets == 15, f"restore removed the 7 sets logged after the backup (today has {today_sets})")
         bad_file = os.path.join(tmp, "notes.txt"); open(bad_file, "w").write("not a database")
-        page.goto(f"{BASE}/#/exercises"); page.wait_for_selector("#restore-btn")
+        page.goto(f"{BASE}/#/settings"); page.wait_for_selector("#restore-btn")
         page.set_input_files("#restore-file", bad_file); page.click("#restore-btn")
         page.wait_for_function("document.getElementById('restore-msg').textContent.length > 0 && document.getElementById('restore-msg').className === 'error'")
         check("isn't a PT Tracker backup" in page.inner_text("#restore-msg"), "a wrong file is rejected with a clear message")
