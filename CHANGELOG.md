@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Settings has a new "Workout screen" section with a "Keep the screen on during a workout" switch, saved on each phone separately. On HTTPS it uses the browser's own screen-on feature, as before. On plain http, where that feature isn't available, turning the switch on plays a tiny silent video (`app/static/nosleep.mp4`, 2 KB) while you work out, which many iPhones treat as a reason to stay awake. It may not work on every phone, and it can pause a podcast or music that is playing. The workout screen's old hint about Auto-Lock now points to this switch, and is shown only to people who haven't chosen yet.
+
 ## 0.3.0
 
 - A Settings tab at the bottom. It holds your profile and password, the weekly goal, the other profiles (admins), body parts, Export and import (the history CSV, and for an admin the backup, restore and Earlier versions) and the version. These used to be at the bottom of the Exercises page, and the CSV link used to be on History. The old `#/profile` address still opens Settings.

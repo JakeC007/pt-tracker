@@ -63,7 +63,7 @@ try:
 
         # ---- 2. what is on the page, in order
         heads = page.locator("#view h2").all_inner_texts()
-        check(heads == ["Your profile", "Weekly goal", "Everyone", "Body parts", "Export and import", "About"], f"the sections, in order ({heads})")
+        check(heads == ["Your profile", "Weekly goal", "Workout screen", "Everyone", "Body parts", "Export and import", "About"], f"the sections, in order ({heads})")
         check(page.locator("#rename").is_visible() and page.locator("#pw-add").is_visible(), "you can rename yourself and add a password here")
         check(page.locator("#add-person").is_visible() and "Nobody else yet" in page.inner_text("#view"), "an admin can add a profile here")
         check(page.locator("#restore-btn").is_visible() and page.get_by_role("link", name="Download backup file").count() == 1

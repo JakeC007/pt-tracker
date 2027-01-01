@@ -5,6 +5,7 @@
 *.py      text eol=lf
 *.woff2   binary
 *.png     binary
+*.mp4     binary
 
 # Not needed in the release archive that the installer downloads.
 /tests    export-ignore

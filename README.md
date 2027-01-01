@@ -52,7 +52,7 @@ At home, the container's address on your network is enough. But if you want to a
 
 I'd use [Tailscale](https://tailscale.com/). Put Tailscale on the container and on your phone, and the app is reachable only by your own devices. Running Tailscale inside an LXC container can need extra setup (the container may need access to the TUN device), so read Tailscale's docs for that before you start.
 
-Tailscale also helps with HTTPS. The screen Wake Lock, which keeps your phone awake during a workout, only works over HTTPS (or localhost). Over plain http the app shows a hint to set Auto-Lock to Never instead. According to Tailscale's docs, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) can route traffic from your other devices to a local service, and it needs HTTPS certificates enabled for your tailnet ([how to enable them](https://tailscale.com/docs/how-to/set-up-https-certificates)). Read that second page before you turn it on: it says enabling HTTPS publishes your machine names on a public certificate ledger, so don't use it if your machine names are sensitive.
+Tailscale also helps with HTTPS. The screen Wake Lock, which keeps your phone awake during a workout, only works over HTTPS (or localhost). Over plain http, Settings has a "Keep the screen on during a workout" switch that plays a tiny silent video instead, which many iPhones treat as a reason to stay awake. I haven't been able to try it on every iPhone, so if it doesn't work for you, set Auto-Lock to Never while you train. Playing that video can also pause a podcast or music. According to Tailscale's docs, [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) can route traffic from your other devices to a local service, and it needs HTTPS certificates enabled for your tailnet ([how to enable them](https://tailscale.com/docs/how-to/set-up-https-certificates)). Read that second page before you turn it on: it says enabling HTTPS publishes your machine names on a public certificate ledger, so don't use it if your machine names are sensitive.
 
 I would not put PT Tracker on the open internet. Profile passwords are optional and only a basic lock, and the list of profile names is public. If you do it anyway, put something with real authentication in front of it.
 
@@ -140,6 +140,7 @@ The tests use a throwaway database and their own server, so they never touch you
     python tests/e2e_taps.py
     python tests/e2e_settings.py
     python tests/e2e_calendar.py
+    python tests/e2e_awake.py
     python tests/test_backup.py
     python tests/test_restore.py
     python tests/test_hardening.py

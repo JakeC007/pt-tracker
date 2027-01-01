@@ -152,8 +152,45 @@ function beep(freq = 880, ms = 120, vol = 0.3) {
 const endBeep = () => { beep(880, 180); setTimeout(() => beep(1175, 320), 220); };
 const wakeLockAvailable = () => window.isSecureContext && "wakeLock" in navigator;
 let wakeLock = null;
-async function lockScreen() { try { if (wakeLockAvailable()) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {} }
-function unlockScreen() { try { wakeLock?.release(); } catch (_) {} wakeLock = null; }
+
+/* Keep the screen on during a workout. The browser's own feature needs https, which a home server usually
+   doesn't have. The fallback plays a tiny silent video, the one thing iOS won't sleep through. It is a
+   per-phone choice in Settings: "1" on, "0" off, nothing saved = use the browser feature if there is one. */
+const KEEP_AWAKE_KEY = "pt-keep-awake";
+const keepAwakeSetting = () => { try { return localStorage.getItem(KEEP_AWAKE_KEY); } catch (_) { return null; } };
+const keepAwakeOn = () => { const v = keepAwakeSetting(); return v === "1" || (v == null && wakeLockAvailable()); };
+const setKeepAwake = (on) => { try { localStorage.setItem(KEEP_AWAKE_KEY, on ? "1" : "0"); } catch (_) { /* storage blocked */ } };
+let awakeVideo = null, awakeWarned = false;
+function startAwakeVideo() {
+  try {
+    if (!awakeVideo) {
+      // Like NoSleep.js: not in the page, no "loop" attribute (iOS ignores looping video), sound track left on.
+      const v = document.createElement("video");
+      v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", ""); v.setAttribute("title", "Keeps the screen on");
+      v.src = "/static/nosleep.mp4";
+      v.addEventListener("timeupdate", () => { if (v.currentTime > 0.5) v.currentTime = Math.random() * 0.4; });
+      v.addEventListener("ended", () => { v.currentTime = 0; v.play().catch(() => {}); });
+      awakeVideo = v;
+    }
+    if (!awakeVideo.paused) return;
+    const played = awakeVideo.play();
+    if (played && played.catch) played.catch(() => {
+      if (!awakeWarned) { awakeWarned = true; toast("Couldn't keep the screen on. Turn it off in Settings if this keeps happening."); }
+    });
+  } catch (_) { /* no video support */ }
+}
+/* Called from the Start tap, so the video may play. Without the browser feature, only the video can work. */
+function lockScreen() {
+  if (!keepAwakeOn()) return;
+  try { wakeLock?.release(); } catch (_) {} wakeLock = null;
+  if (wakeLockAvailable()) {
+    navigator.wakeLock.request("screen").then((l) => { if (runner && !runner.finished) wakeLock = l; else try { l.release(); } catch (_) {} }, () => { if (keepAwakeSetting() === "1") startAwakeVideo(); });
+  } else startAwakeVideo();
+}
+function unlockScreen() {
+  try { wakeLock?.release(); } catch (_) {} wakeLock = null;
+  try { awakeVideo?.pause(); } catch (_) {}
+}
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && runner && !runner.finished) { lockScreen(); resumeAudio(); runner.tick?.(); }
 });
@@ -1002,6 +1039,10 @@ async function viewSettings() {
       <div class="field"><label for="goal-n">Days a week you want to train (1 to 7)</label>
         <input id="goal-n" class="goal-input" type="number" inputmode="numeric" min="1" max="7" value="${esc(profile.weekly_goal)}"></div>
       <div class="actions" style="margin-top:0"><button class="primary" type="submit">Save goal</button></div></form>
+    <div class="section-head"><h2>Workout screen</h2></div>
+    <div class="panel">
+      <label class="check-line" style="margin-bottom:.5rem"><input type="checkbox" id="keep-awake" ${keepAwakeOn() ? "checked" : ""}> Keep the screen on during a workout</label>
+      <p class="hint" id="keep-awake-hint" style="margin:0"></p></div>
     ${adminPanel}
     <div id="parts-manager"></div>
     ${exportPanel}
@@ -1012,6 +1053,13 @@ async function viewSettings() {
 
   const $ = (id) => document.getElementById(id);
   const put = (id, body) => api("PUT", `/api/profiles/${id}`, body);
+  const awakeHint = () => {
+    $("keep-awake-hint").textContent = wakeLockAvailable()
+      ? "Uses your browser's screen-on feature. It applies from the next workout you start, on this phone only."
+      : "This page isn't on HTTPS, so your browser's screen-on feature isn't available. With this on, PT Tracker plays a tiny silent video while you work out, which many iPhones treat as a reason to stay awake. It may not work on every phone, and it can pause a podcast or music you have playing. It applies from the next workout you start, on this phone only.";
+  };
+  awakeHint();
+  $("keep-awake").onchange = (ev) => { setKeepAwake(ev.target.checked); toast(ev.target.checked ? "The screen will stay on during your next workout." : "The screen will dim as usual during workouts."); };
   $("rename").onsubmit = (ev) => { ev.preventDefault(); act(put(profile.id, { name: $("pf-name").value }), "Name saved."); };
   if ($("pw-change")) {
     $("pw-change").onsubmit = (ev) => {
@@ -1354,8 +1402,8 @@ async function viewRun(id) {
     const ex = p.items[s.exIdx];
     setPhase("ready");
     const first = s.exIdx === 0;
-    const warn = first && !wakeLockAvailable()
-      ? '<p class="hint-line">This page can\'t keep your screen on. Set Auto-Lock to Never while you work out, or open the app over HTTPS.</p>' : "";
+    const warn = first && keepAwakeSetting() == null && !wakeLockAvailable()
+      ? '<p class="hint-line">This page can\'t keep your screen on by itself. Turn on "Keep the screen on" in Settings, or set Auto-Lock to Never while you work out.</p>' : "";
     $view.innerHTML = `<div class="runner ready">
       <div class="info">
         ${segments()}
